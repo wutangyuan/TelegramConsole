@@ -41,6 +41,8 @@ app.Use(async (context, next) =>
     var path = context.Request.Path;
     if (path.StartsWithSegments("/health") ||
         path.StartsWithSegments("/auth") ||
+        path.StartsWithSegments("/locales") ||
+        path == "/settings/language" ||
         path == "/login.html" ||
         path == "/styles.css")
     {
@@ -100,6 +102,8 @@ app.MapPost("/auth/logout", async (HttpContext context) =>
     await context.SignOutAsync(CookieAuthenticationDefaults.AuthenticationScheme);
     return Results.NoContent();
 });
+app.MapGet("/settings/language", (ISettingsStore store) =>
+    Results.Ok(new { Language = NormalizeLanguagePreference(store.Load().Language) }));
 app.MapHealthChecks("/health/live");
 app.MapGet("/health/ready", (AccountRuntimeManager manager) =>
 {
@@ -432,6 +436,7 @@ static bool FixedTimeEquals(string actualValue, string expectedValue)
     var expected = Encoding.UTF8.GetBytes(expectedValue);
     return actual.Length == expected.Length && CryptographicOperations.FixedTimeEquals(actual, expected);
 }
+
 
 static string NormalizeLanguagePreference(string? language) =>
     language?.Trim() switch

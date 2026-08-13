@@ -799,8 +799,8 @@ public partial class MainWindow : Window
         AiAutoReplyPanelRow.Height = new GridLength(0);
         AiPanelSplitterRow.Height = new GridLength(0);
         AiPanelSplitter.Visibility = Visibility.Collapsed;
-        AiAutoReplyPanelToggle.Content = "展开配置";
-        AiAutoReplyQuickToggle.Content = "展开上方配置";
+        AiAutoReplyPanelToggle.Content = L("ExpandConfiguration");
+        AiAutoReplyQuickToggle.Content = L("ExpandTopConfiguration");
     }
 
     private void AiAutoReplyPanelToggle_Unchecked(object sender, RoutedEventArgs e)
@@ -810,8 +810,8 @@ public partial class MainWindow : Window
         AiAutoReplyPanelRow.MinHeight = 120;
         AiPanelSplitterRow.Height = new GridLength(8);
         AiPanelSplitter.Visibility = Visibility.Visible;
-        AiAutoReplyPanelToggle.Content = "收起配置";
-        AiAutoReplyQuickToggle.Content = "收起上方配置";
+        AiAutoReplyPanelToggle.Content = L("CollapseConfiguration");
+        AiAutoReplyQuickToggle.Content = L("CollapseTopConfiguration");
     }
 
     private async void SaveAiAutoReplyRule_Click(object sender, RoutedEventArgs e) => await RunUiAsync(() =>

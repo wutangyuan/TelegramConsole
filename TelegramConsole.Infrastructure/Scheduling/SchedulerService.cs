@@ -206,8 +206,11 @@ public sealed class SchedulerService : ISchedulerService
     private static string FormatConfirmation(ScheduledMessage task, DateTime time) =>
         task.ConfirmationText
             .Replace("{群聊}", task.ChatTitle, StringComparison.Ordinal)
+            .Replace("{Chat}", task.ChatTitle, StringComparison.Ordinal)
             .Replace("{时间}", time.ToString("yyyy-MM-dd HH:mm:ss"), StringComparison.Ordinal)
-            .Replace("{内容}", task.Message, StringComparison.Ordinal);
+            .Replace("{Time}", time.ToString("yyyy-MM-dd HH:mm:ss"), StringComparison.Ordinal)
+            .Replace("{内容}", task.Message, StringComparison.Ordinal)
+            .Replace("{Content}", task.Message, StringComparison.Ordinal);
 
     public void Dispose()
     {

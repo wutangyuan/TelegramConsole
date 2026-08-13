@@ -44,7 +44,7 @@
                                     <MenuItem Header="{DynamicResource ForwardMessage}" Click="ForwardMenuItem_Click" Tag="{Binding}" />
                                     <MenuItem Header="{DynamicResource AddReaction}" Tag="{Binding}"
                                               SubmenuOpened="ReactionMenu_SubmenuOpened">
-                                        <MenuItem Header="正在读取可用表情…" IsEnabled="False" />
+                                        <MenuItem Header="{DynamicResource LoadingAvailableReactions}" IsEnabled="False" />
                                     </MenuItem>
                                     <Separator />
                                     <MenuItem Header="{DynamicResource CopyMessage}" Click="CopyMenuItem_Click" Tag="{Binding}" />

@@ -103,9 +103,9 @@
                         </Grid>
                     </Border>
                     <Button Content="＋" Style="{StaticResource TitleButtonStyle}" Width="42" Height="38"
-                            FontSize="20" ToolTip="当前仅打开一个会话标签" />
+                            FontSize="20" ToolTip="{DynamicResource SingleConsoleTabHint}" />
                     <Button Content="⌄" Style="{StaticResource TitleButtonStyle}" Width="34" Height="38"
-                            FontSize="16" ToolTip="标签菜单" />
+                            FontSize="16" ToolTip="{DynamicResource TabMenuHint}" />
                 </StackPanel>
                 <StackPanel Grid.Column="1" Orientation="Horizontal">
                     <Button Content="—" Style="{StaticResource TitleButtonStyle}" Click="MinimizeButton_Click" />

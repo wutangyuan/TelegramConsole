@@ -27,18 +27,18 @@
                 <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                     <Border x:Name="TopConnectionDot" Width="10" Height="10" CornerRadius="5"
                             Background="#94A3B8" Margin="0,0,10,0" />
-                    <TextBlock x:Name="TopAccountText" Text="未登录" FontWeight="Bold" FontSize="14" />
+                    <TextBlock x:Name="TopAccountText" Text="{DynamicResource NotLoggedIn}" FontWeight="Bold" FontSize="14" />
                     <TextBlock Text="　·　" Foreground="#94A3B8" />
-                    <TextBlock x:Name="TopConnectionText" Text="等待登录" Foreground="{StaticResource MutedTextBrush}" />
+                    <TextBlock x:Name="TopConnectionText" Text="{DynamicResource WaitForLogin}" Foreground="{StaticResource MutedTextBrush}" />
                 </StackPanel>
-                <Button Grid.Column="1" x:Name="TopLoginButton" Content="登录 / 添加账户"
+                <Button Grid.Column="1" x:Name="TopLoginButton" Content="{DynamicResource LoginAddAccount}"
                         Style="{StaticResource PrimaryButtonStyle}" Click="ToggleLoginPanel_Click" MinWidth="140" />
                 <Button Grid.Column="2" Content="{DynamicResource Settings}" Click="SettingsButton_Click" MinWidth="96" Visibility="Collapsed" />
-                <Button Grid.Column="3" Content="管理中心" Click="AccountManager_Click" MinWidth="106" />
+                <Button Grid.Column="3" Content="{DynamicResource ManagementCenterTitle}" Click="AccountManager_Click" MinWidth="106" />
             </Grid>
         </Border>
 
-        <GroupBox Grid.Row="1" x:Name="ConnectionSettingsGroup" Header="账户登录" Padding="10"
+        <GroupBox Grid.Row="1" x:Name="ConnectionSettingsGroup" Header="{DynamicResource AccountLogin}" Padding="10"
                   Margin="0,0,0,10" Visibility="Collapsed">
             <Grid>
               <Grid x:Name="LoginFormPanel">
@@ -57,9 +57,9 @@
                     <RowDefinition Height="Auto" />
                 </Grid.RowDefinitions>
 
-                <TextBlock Text="账号备注（可选）" VerticalAlignment="Center" Margin="4" />
+                <TextBlock Text="{DynamicResource AccountAliasOptional}" VerticalAlignment="Center" Margin="4" />
                 <TextBox x:Name="LoginAliasBox" Grid.Column="1"
-                         ToolTip="仅在本程序中用于区分账户；留空时自动使用 Telegram 用户名" />
+                         ToolTip="{DynamicResource AccountAliasHint}" />
                 <TextBlock Grid.Column="2" Text="{DynamicResource PhoneNumber}" VerticalAlignment="Center" Margin="8,4,4,4" />
                 <TextBox x:Name="PhoneBox" Grid.Column="3" Grid.ColumnSpan="3" />
                 <Button x:Name="LoginButton" Grid.Column="6" Content="{DynamicResource Login}"
@@ -70,7 +70,7 @@
                 <TextBlock Grid.Row="1" Grid.Column="2" Text="API Hash" VerticalAlignment="Center" Margin="8,4,4,4" />
                 <PasswordBox x:Name="ApiHashBox" Grid.Row="1" Grid.Column="3" Grid.ColumnSpan="3" />
                 <TextBlock x:Name="LoginAccountHint" Grid.Row="1" Grid.Column="6" VerticalAlignment="Center"
-                           Text="新账户" FontSize="11" FontWeight="SemiBold" Foreground="#0369A1"
+                           Text="{DynamicResource NewAccount}" FontSize="11" FontWeight="SemiBold" Foreground="#0369A1"
                            TextTrimming="CharacterEllipsis" />
 
                 <TextBlock x:Name="LoginPromptLabel" Grid.Row="2" Text="{DynamicResource VerificationCode}"
@@ -100,7 +100,7 @@
                                FontWeight="SemiBold" Foreground="#16A34A" />
                 </StackPanel>
                 <Button Grid.Column="2" Content="{DynamicResource ProductivityTools}" Click="ProductivityTools_Click" />
-                <Button Grid.Column="3" Content="管理中心" Click="AccountManager_Click" />
+                <Button Grid.Column="3" Content="{DynamicResource ManagementCenterTitle}" Click="AccountManager_Click" />
                 <Button Grid.Column="4" Content="{DynamicResource Settings}" Click="SettingsButton_Click" Visibility="Collapsed" />
               </Grid>
             </Grid>
@@ -128,7 +128,7 @@
                     <Button Content="{DynamicResource RefreshDialogs}" Click="RefreshDialogs_Click" Margin="0,0,3,0" Padding="7,5" FontSize="12" />
                     <Button Grid.Column="1" Content="{DynamicResource OpenConsole}" Click="OpenConsole_Click" Margin="3,0,0,0" Padding="7,5" FontSize="12" />
                     <Button Grid.Column="2" Content="{DynamicResource BlankScreen}" Click="BlankConsole_Click" Margin="6,0,0,0" Padding="7,5" FontSize="12"
-                            ToolTip="取消当前会话并停止在聊天终端显示消息" />
+                            ToolTip="{DynamicResource BlankConsoleHint}" />
                 </Grid>
                 <Border Grid.Row="1" Margin="8,4,8,4" Padding="4" Background="#F8FAFC"
                         BorderBrush="#D8E3EF" BorderThickness="1" CornerRadius="6">
@@ -138,10 +138,10 @@
                             <ColumnDefinition Width="132" />
                         </Grid.ColumnDefinitions>
                         <TextBox x:Name="DialogFilterBox" TextChanged="DialogFilterBox_TextChanged"
-                                 ToolTip="输入名称筛选会话" Margin="0,0,6,0" Height="34" VerticalAlignment="Center" />
+                                 ToolTip="{DynamicResource DialogFilterHint}" Margin="0,0,6,0" Height="34" VerticalAlignment="Center" />
                         <ComboBox x:Name="DialogTypeFilterBox" Grid.Column="1" Margin="0" Height="34" VerticalAlignment="Center"
                                   DisplayMemberPath="Name" SelectionChanged="DialogTypeFilterBox_SelectionChanged"
-                                  ToolTip="按会话类型筛选" />
+                                  ToolTip="{DynamicResource DialogTypeFilterHint}" />
                     </Grid>
                 </Border>
                 <ListBox x:Name="DialogsList" Grid.Row="2" SelectionChanged="DialogsList_SelectionChanged"
@@ -159,7 +159,7 @@
                 <GridSplitter Width="7" HorizontalAlignment="Left" Background="#E2E8F0" />
                 <Button x:Name="ToggleDialogsButton" Content="❮" Width="26" Height="64"
                         HorizontalAlignment="Right" VerticalAlignment="Center"
-                        Padding="0" Margin="0" ToolTip="收起会话列表"
+                        Padding="0" Margin="0" ToolTip="{DynamicResource CollapseDialogList}"
                         Click="ToggleDialogsButton_Click" />
             </Grid>
 
@@ -223,7 +223,7 @@
                                 <ContextMenu>
                                     <MenuItem x:Name="ChatQuoteMenuItem" Header="{DynamicResource QuoteReply}"
                                               Click="ChatQuoteMenuItem_Click" />
-                                    <MenuItem x:Name="ChatAiDraftMenuItem" Header="✦ AI 生成回复草稿"
+                                    <MenuItem x:Name="ChatAiDraftMenuItem" Header="{DynamicResource AiReplyDraft}"
                                               Click="ChatAiDraftMenuItem_Click" />
                                 </ContextMenu>
                             </local:BufferedTerminal.ContextMenu>
@@ -305,7 +305,7 @@
                             <TextBlock Grid.Column="2" Text="{DynamicResource Time}" VerticalAlignment="Center" Margin="8,0,0,0" />
                             <TextBox x:Name="ScheduleTimeBox" Grid.Column="3" Text="08:00" />
                             <TextBlock Grid.Row="1" Text="{DynamicResource Content}" VerticalAlignment="Center" />
-                            <TextBox x:Name="ScheduleMessageBox" Grid.Row="1" Grid.Column="1" Grid.ColumnSpan="5" Text="今日签到" />
+                            <TextBox x:Name="ScheduleMessageBox" Grid.Row="1" Grid.Column="1" Grid.ColumnSpan="5" Text="{DynamicResource DefaultCheckInMessage}" />
                             <TextBlock Grid.Row="2" Text="{DynamicResource Period}" VerticalAlignment="Center" />
                             <ComboBox x:Name="SchedulePeriodBox" Grid.Row="2" Grid.Column="1"
                                       SelectionChanged="SchedulePeriodBox_SelectionChanged">
@@ -347,14 +347,14 @@
                                 <ComboBox x:Name="ConfirmationPeerBox" Grid.Column="1" DisplayMemberPath="Name"
                                           Grid.ColumnSpan="3" local:SearchableComboBoxBehavior.IsEnabled="True" />
                                 <TextBlock Grid.Row="1" Text="{DynamicResource ConfirmationEmail}" VerticalAlignment="Center" Margin="0,4,0,0" />
-                                <TextBox x:Name="ConfirmationEmailBox" Grid.Row="1" Grid.Column="1" ToolTip="可留空" />
+                                <TextBox x:Name="ConfirmationEmailBox" Grid.Row="1" Grid.Column="1" ToolTip="{DynamicResource Optional}" />
                                 <TextBlock Grid.Row="1" Grid.Column="2" Text="{DynamicResource ConfirmationContent}" VerticalAlignment="Center" Margin="8,4,0,0" />
                                 <TextBox x:Name="ConfirmationTextBox" Grid.Row="1" Grid.Column="3"
-                                          Text="签到完成：{群聊}，时间 {时间}" ToolTip="支持 {群聊}、{时间}、{内容}" />
+                                          Text="{DynamicResource ScheduleConfirmationTemplate}" ToolTip="{DynamicResource ScheduleTemplateHint}" />
                             </Grid>
                         </StackPanel>
                         <TextBlock Grid.Row="2" Margin="4,4,4,0" Foreground="#64748B" VerticalAlignment="Center"
-                                   Text="勾选任务后才能执行、编辑或删除；双击任务可启用/停用。应用保持运行并登录时按本机时区执行。" />
+                                   Text="{DynamicResource ScheduleHelp}" />
                         <ListView x:Name="ScheduleList" Grid.Row="3" SelectionMode="Extended"
                                   MouseDoubleClick="ScheduleList_MouseDoubleClick">
                             <ListView.View>
@@ -451,7 +451,7 @@
                             <CheckBox x:Name="MentionNotifyEnabledBox" Content="{DynamicResource EnableNotification}"
                                       VerticalAlignment="Center" />
                             <ComboBox x:Name="MentionTargetBox" Grid.Column="1" Margin="8,0"
-                                      DisplayMemberPath="Name" ToolTip="选择机器人或私聊"
+                                      DisplayMemberPath="Name" ToolTip="{DynamicResource SelectBotOrPrivateChat}"
                                       local:SearchableComboBoxBehavior.IsEnabled="True" />
                             <Button Grid.Column="2" Content="{DynamicResource SaveSettings}" Click="SaveMentionSettings_Click" />
                             <Button Grid.Column="3" Content="{DynamicResource TestNotification}" Click="TestMentionNotification_Click" />
@@ -466,12 +466,12 @@
                             </Grid.ColumnDefinitions>
                             <TextBlock Text="{DynamicResource Keyword}" VerticalAlignment="Center" />
                             <TextBox x:Name="MentionKeywordBox" Grid.Column="1" Margin="8,0"
-                                     ToolTip="搜索群聊、发送人或消息内容" />
+                                     ToolTip="{DynamicResource MentionSearchHint}" />
                             <Button Grid.Column="2" Content="{DynamicResource Search}" Click="RefreshMentions_Click" />
                             <Button Grid.Column="3" Content="{DynamicResource Reset}" Click="ResetMentionQuery_Click" />
                         </Grid>
                         <TextBlock Grid.Row="2" Foreground="#64748B" VerticalAlignment="Center"
-                                   Text="只记录其他人 @ 当前账号的消息；记录和通知配置按 Telegram 账号隔离。双击查看完整内容。" />
+                                   Text="{DynamicResource MentionsHelp}" />
                         <ListView x:Name="MentionList" Grid.Row="3"
                                   MouseDoubleClick="MentionList_MouseDoubleClick">
                             <ListView.View>
@@ -523,7 +523,7 @@
                             <ComboBox x:Name="ExceptionPeerBox" Grid.Row="1" Grid.Column="1" Grid.ColumnSpan="3" DisplayMemberPath="Name"
                                        local:SearchableComboBoxBehavior.IsEnabled="True" />
                             <TextBlock Grid.Row="2" Text="{DynamicResource NotificationEmail}" VerticalAlignment="Center" />
-                            <TextBox x:Name="ExceptionEmailBox" Grid.Row="2" Grid.Column="1" Grid.ColumnSpan="3" ToolTip="留空表示不发送邮件" />
+                            <TextBox x:Name="ExceptionEmailBox" Grid.Row="2" Grid.Column="1" Grid.ColumnSpan="3" ToolTip="{DynamicResource NoEmailHint}" />
                             <CheckBox x:Name="ExceptionEmailNotifyEnabledBox" Grid.Row="3" Grid.ColumnSpan="4"
                                       Content="{DynamicResource EnableExceptionEmailNotification}" VerticalAlignment="Center" />
                             <CheckBox x:Name="ManualLoginEmailReminderBox" Grid.Row="4" Grid.ColumnSpan="4"
@@ -568,13 +568,13 @@
                             </ComboBox>
                             <TextBlock Grid.Row="1" Text="{DynamicResource Keyword}" VerticalAlignment="Center" Margin="4,0" />
                             <TextBox x:Name="ExceptionKeywordBox" Grid.Row="1" Grid.Column="1" Grid.ColumnSpan="5" Margin="8,3,16,3"
-                                     ToolTip="搜索来源、异常消息和堆栈" />
+                                     ToolTip="{DynamicResource ExceptionSearchHint}" />
                             <Button Grid.Row="1" Grid.Column="6" Margin="4,3,4,3" Content="{DynamicResource Search}" Click="RefreshExceptions_Click" />
                             <Button Grid.Row="1" Grid.Column="7" Margin="4,3,4,3" Content="{DynamicResource Reset}" Click="ResetExceptionQuery_Click" />
                         </Grid>
                         </Border>
                         <TextBlock Grid.Row="3" Margin="8,2,8,0" Foreground="#64748B" VerticalAlignment="Center"
-                                   Text="仅带 Exception/堆栈的 Error、Critical 日志写入 SQLite；双击记录查看详情，列表支持多选重发。" />
+                                   Text="{DynamicResource ExceptionsHelp}" />
                         <ListView x:Name="ExceptionList" Grid.Row="4" SelectionMode="Extended"
                                   MouseDoubleClick="ExceptionList_MouseDoubleClick">
                             <ListView.View>
@@ -623,7 +623,7 @@
                         </ListView>
                     </Grid>
                 </TabItem>
-                <TabItem x:Name="AiAssistantTab" Tag="Collapsed" Header="✦ AI 助手"
+                <TabItem x:Name="AiAssistantTab" Tag="Collapsed" Header="{DynamicResource AiAssistant}"
                          HeaderTemplate="{StaticResource UnreadTabHeaderTemplate}">
                     <Grid Margin="10">
                         <Grid.RowDefinitions>
@@ -636,12 +636,12 @@
                             <Grid>
                                 <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
                                 <StackPanel>
-                                    <TextBlock Text="AI 连接由管理中心统一配置" FontWeight="SemiBold" FontSize="15" Foreground="#0F172A" />
+                                    <TextBlock Text="{DynamicResource AiManagedByCenter}" FontWeight="SemiBold" FontSize="15" Foreground="#0F172A" />
                                     <TextBlock x:Name="AiGlobalStatusText" Margin="0,6,0,0" Foreground="#2563EB" TextWrapping="Wrap" />
                                     <TextBlock x:Name="AiAccountStatusText" Margin="0,3,0,0" Foreground="#64748B" TextWrapping="Wrap" />
-                                    <TextBlock Margin="0,8,0,0" Foreground="#64748B" Text="此账户可配置仅回复指定群成员的规则。默认不自动发送，启用后会以当前 Telegram 账号引用回复。" TextWrapping="Wrap" />
+                                    <TextBlock Margin="0,8,0,0" Foreground="#64748B" Text="{DynamicResource AiAccountRulesHint}" TextWrapping="Wrap" />
                                 </StackPanel>
-                                <Button Grid.Column="1" Content="前往管理中心设置" Click="AiOpenSettings_Click" VerticalAlignment="Center" MinWidth="150" />
+                                <Button Grid.Column="1" Content="{DynamicResource OpenManagementCenterSettings}" Click="AiOpenSettings_Click" VerticalAlignment="Center" MinWidth="150" />
                             </Grid>
                         </Border>
                         <Border x:Name="AiAutoReplyPanel" Grid.Row="1" Margin="0,10,0,0" Background="#F8FAFC" BorderBrush="#D9E2EC" BorderThickness="1" CornerRadius="8" Padding="12">
@@ -649,34 +649,34 @@
                                 <Grid.RowDefinitions><RowDefinition Height="Auto" /><RowDefinition Height="Auto" /><RowDefinition Height="120" /></Grid.RowDefinitions>
                                 <Grid>
                                     <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
-                                    <TextBlock Text="AI 自动群回复（仅指定成员）" FontWeight="SemiBold" Foreground="#0F172A" />
-                                    <ToggleButton x:Name="AiAutoReplyPanelToggle" Grid.Column="1" Content="收起配置" Checked="AiAutoReplyPanelToggle_Checked" Unchecked="AiAutoReplyPanelToggle_Unchecked" />
+                                    <TextBlock Text="{DynamicResource AiAutoGroupReply}" FontWeight="SemiBold" Foreground="#0F172A" />
+                                    <ToggleButton x:Name="AiAutoReplyPanelToggle" Grid.Column="1" Content="{DynamicResource CollapseConfiguration}" Checked="AiAutoReplyPanelToggle_Checked" Unchecked="AiAutoReplyPanelToggle_Unchecked" />
                                 </Grid>
                                 <WrapPanel Grid.Row="1" Margin="0,8,0,6">
-                                    <TextBlock Text="群聊" VerticalAlignment="Center" />
+                                    <TextBlock Text="{DynamicResource Chat}" VerticalAlignment="Center" />
                                     <ComboBox x:Name="AiAutoReplyChatBox" Width="210" Margin="6,0,10,0" DisplayMemberPath="DisplayName" local:SearchableComboBoxBehavior.IsEnabled="True" />
-                                    <TextBlock Text="成员" VerticalAlignment="Center" />
+                                    <TextBlock Text="{DynamicResource Member}" VerticalAlignment="Center" />
                                     <ComboBox x:Name="AiAutoReplyMemberBox" Width="170" Margin="6,0,10,0" DisplayMemberPath="DisplayName" local:SearchableComboBoxBehavior.IsEnabled="True" />
-                                    <CheckBox x:Name="AiAutoReplyFilterBotsBox" Content="过滤机器人" IsChecked="True" VerticalAlignment="Center" Margin="0,0,10,0" />
-                                    <CheckBox x:Name="AiAutoReplyAutoSendBox" Content="允许自动发送" VerticalAlignment="Center" ToolTip="关闭时仅记录命中，不会请求 AI 或发送消息" />
-                                    <TextBlock Text="角色/规则" VerticalAlignment="Center" Margin="12,0,0,0" />
-                                    <TextBox x:Name="AiAutoReplyInstructionBox" Width="300" Margin="6,0,10,0" Text="用简洁、友好的语气回答对方的问题；不确定时坦诚说明。" />
-                                    <TextBlock Text="冷却(秒)" VerticalAlignment="Center" />
+                                    <CheckBox x:Name="AiAutoReplyFilterBotsBox" Content="{DynamicResource FilterBots}" IsChecked="True" VerticalAlignment="Center" Margin="0,0,10,0" />
+                                    <CheckBox x:Name="AiAutoReplyAutoSendBox" Content="{DynamicResource AllowAutoSend}" VerticalAlignment="Center" ToolTip="{DynamicResource AutoSendDisabledHint}" />
+                                    <TextBlock Text="{DynamicResource AiRoleRule}" VerticalAlignment="Center" Margin="12,0,0,0" />
+                                    <TextBox x:Name="AiAutoReplyInstructionBox" Width="300" Margin="6,0,10,0" Text="{DynamicResource DefaultAiInstruction}" />
+                                    <TextBlock Text="{DynamicResource CooldownSeconds}" VerticalAlignment="Center" />
                                     <TextBox x:Name="AiAutoReplyCooldownBox" Width="52" Margin="6,0,10,0" Text="120" />
-                                    <TextBlock Text="每日上限" VerticalAlignment="Center" />
+                                    <TextBlock Text="{DynamicResource DailyLimit}" VerticalAlignment="Center" />
                                     <TextBox x:Name="AiAutoReplyDailyLimitBox" Width="48" Margin="6,0,10,0" Text="20" />
-                                    <Button Content="保存规则 / 加入成员" Click="SaveAiAutoReplyRule_Click" Style="{StaticResource PrimaryButtonStyle}" />
-                                    <Button Content="移除当前成员" Click="RemoveAiAutoReplyTarget_Click" />
+                                    <Button Content="{DynamicResource SaveRuleAddMember}" Click="SaveAiAutoReplyRule_Click" Style="{StaticResource PrimaryButtonStyle}" />
+                                    <Button Content="{DynamicResource RemoveCurrentMember}" Click="RemoveAiAutoReplyTarget_Click" />
                                 </WrapPanel>
                                 <ListView x:Name="AiAutoReplyRuleList" Grid.Row="2">
                                     <ListView.View><GridView>
-                                        <GridViewColumn Header="状态" Width="80" DisplayMemberBinding="{Binding EnabledText}" />
-                                        <GridViewColumn Header="群聊" Width="220" DisplayMemberBinding="{Binding ChatTitle}" />
-                                        <GridViewColumn Header="指定成员" Width="240" DisplayMemberBinding="{Binding Members}" />
-                                        <GridViewColumn Header="机器人" Width="90" DisplayMemberBinding="{Binding BotFilter}" />
-                                        <GridViewColumn Header="发送方式" Width="100" DisplayMemberBinding="{Binding SendMode}" />
-                                        <GridViewColumn Header="冷却/上限" Width="120" DisplayMemberBinding="{Binding Limits}" />
-                                        <GridViewColumn Header="最近状态" Width="260" DisplayMemberBinding="{Binding LastStatus}" />
+                                        <GridViewColumn Header="{DynamicResource Status}" Width="80" DisplayMemberBinding="{Binding EnabledText}" />
+                                        <GridViewColumn Header="{DynamicResource Chat}" Width="220" DisplayMemberBinding="{Binding ChatTitle}" />
+                                        <GridViewColumn Header="{DynamicResource SelectedMember}" Width="240" DisplayMemberBinding="{Binding Members}" />
+                                        <GridViewColumn Header="{DynamicResource BotFilter}" Width="90" DisplayMemberBinding="{Binding BotFilter}" />
+                                        <GridViewColumn Header="{DynamicResource SendMode}" Width="100" DisplayMemberBinding="{Binding SendMode}" />
+                                        <GridViewColumn Header="{DynamicResource CooldownLimit}" Width="120" DisplayMemberBinding="{Binding Limits}" />
+                                        <GridViewColumn Header="{DynamicResource RecentStatus}" Width="260" DisplayMemberBinding="{Binding LastStatus}" />
                                     </GridView></ListView.View>
                                 </ListView>
                             </Grid>
@@ -687,9 +687,9 @@
                             <Grid.RowDefinitions><RowDefinition Height="42" /><RowDefinition Height="*" /><RowDefinition Height="72" /></Grid.RowDefinitions>
                             <Grid>
                                 <Grid.ColumnDefinitions><ColumnDefinition Width="Auto" /><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
-                                <Button Content="生成当前会话摘要" Click="GenerateAiSummary_Click" Style="{StaticResource PrimaryButtonStyle}" />
-                                <TextBlock Grid.Column="1" Margin="12,0,0,0" VerticalAlignment="Center" Foreground="#64748B" Text="基于左侧当前选中会话的已加载消息进行问答；仅本地显示，不发送 Telegram。" TextTrimming="CharacterEllipsis" />
-                                <Button x:Name="AiAutoReplyQuickToggle" Grid.Column="2" Content="收起上方配置" Click="ToggleAiAutoReplyPanel_Click" />
+                                <Button Content="{DynamicResource GenerateCurrentConversationSummary}" Click="GenerateAiSummary_Click" Style="{StaticResource PrimaryButtonStyle}" />
+                                <TextBlock Grid.Column="1" Margin="12,0,0,0" VerticalAlignment="Center" Foreground="#64748B" Text="{DynamicResource AiConversationHint}" TextTrimming="CharacterEllipsis" />
+                                <Button x:Name="AiAutoReplyQuickToggle" Grid.Column="2" Content="{DynamicResource CollapseConfiguration}" Click="ToggleAiAutoReplyPanel_Click" />
                             </Grid>
                             <TextBox x:Name="AiResultBox" Grid.Row="1" IsReadOnly="True" AcceptsReturn="True" TextWrapping="Wrap" VerticalScrollBarVisibility="Auto" Padding="12" Background="#F8FAFC" />
                             <Border Grid.Row="2" Margin="0,8,0,0" Padding="10" Background="#F8FAFC" BorderBrush="#D9E2EC" BorderThickness="1" CornerRadius="6">
@@ -697,8 +697,8 @@
                                     <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="118" /></Grid.ColumnDefinitions>
                                     <TextBox x:Name="AiQuestionBox" MinHeight="48" Padding="10,8" AcceptsReturn="True" TextWrapping="Wrap"
                                              PreviewKeyDown="AiQuestionBox_KeyDown" TextChanged="AiQuestionBox_TextChanged"
-                                             VerticalContentAlignment="Top" VerticalScrollBarVisibility="Auto" ToolTip="输入问题后按 Enter 询问；Alt+Enter 换行。回答仅显示在本地。" />
-                                    <Button x:Name="AskAiButton" Grid.Column="1" MinHeight="48" Content="询问 AI" Click="AskAiAboutConversation_Click"
+                                             VerticalContentAlignment="Top" VerticalScrollBarVisibility="Auto" ToolTip="{DynamicResource AiQuestionHint}" />
+                                    <Button x:Name="AskAiButton" Grid.Column="1" MinHeight="48" Content="{DynamicResource AskAi}" Click="AskAiAboutConversation_Click"
                                             Style="{StaticResource PrimaryButtonStyle}" Margin="8,0,0,0" IsEnabled="False" />
                                 </Grid>
                             </Border>
@@ -765,7 +765,7 @@
                      VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"
                      VerticalContentAlignment="Center" Foreground="#415064"
                      Background="Transparent" BorderThickness="0" Padding="4,2"
-                     ToolTip="状态信息支持选择复制，内容较长时可上下滚动查看" />
+                     ToolTip="{DynamicResource StatusCopyHint}" />
         </Border>
     </Grid>
 </Window>

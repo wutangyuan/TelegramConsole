@@ -53,7 +53,7 @@
                 </UniformGrid>
 
                 <TextBlock Grid.Row="4" Text="{DynamicResource ExecutionTime}" VerticalAlignment="Center" />
-                <TextBox x:Name="TimeBox" Grid.Row="4" Grid.Column="1" ToolTip="格式 HH:mm，例如 08:00" />
+                <TextBox x:Name="TimeBox" Grid.Row="4" Grid.Column="1" ToolTip="{DynamicResource TimeFormatHint}" />
 
                 <TextBlock Grid.Row="5" Text="{DynamicResource MessageContent}" VerticalAlignment="Center" />
                 <TextBox x:Name="MessageBox" Grid.Row="5" Grid.Column="1" />
@@ -63,12 +63,12 @@
                           local:SearchableComboBoxBehavior.IsEnabled="True" />
 
                 <TextBlock Grid.Row="7" Text="{DynamicResource ConfirmationEmail}" VerticalAlignment="Center" />
-                <TextBox x:Name="ConfirmationEmailBox" Grid.Row="7" Grid.Column="1" ToolTip="不发送邮件时留空" />
+                <TextBox x:Name="ConfirmationEmailBox" Grid.Row="7" Grid.Column="1" ToolTip="{DynamicResource NoEmailHint}" />
 
                 <TextBlock Grid.Row="8" Text="{DynamicResource ConfirmationContent}" VerticalAlignment="Top" Margin="0,9,0,0" />
                 <TextBox x:Name="ConfirmationTextBox" Grid.Row="8" Grid.Column="1"
                          AcceptsReturn="True" TextWrapping="Wrap" VerticalContentAlignment="Top"
-                         ToolTip="支持 {群聊}、{时间}、{内容}" />
+                         ToolTip="{DynamicResource ScheduleTemplateHint}" />
             </Grid>
         </GroupBox>
 

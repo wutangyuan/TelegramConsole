@@ -26,6 +26,9 @@ public partial class AccountManagerWindow : Window
     private DateTime _nextAccountRefreshAt = DateTime.MinValue;
     private DateTime _nextExceptionRefreshAt = DateTime.MinValue;
 
+    private static string L(string key) => LocalizationManager.Text(key);
+    private static string LF(string key, params object?[] arguments) => LocalizationManager.Format(key, arguments);
+
     public AccountManagerWindow(ISettingsStore store)
     {
         _store = store;
@@ -56,7 +59,7 @@ public partial class AccountManagerWindow : Window
         ReadLogUpdates(initialLoad: true);
         await RefreshExceptionsAsync();
         _refreshTimer.Start();
-        CenterStatusText.Text = "管理中心已启动；账号不会自动登录，请选择账号后手动点击“登录 / 打开工作区”";
+        CenterStatusText.Text = L("CenterStartedNoAutoLogin");
     }
 
     internal void ShowCenter()
@@ -117,10 +120,10 @@ public partial class AccountManagerWindow : Window
                     string.IsNullOrWhiteSpace(x.LocalName) ? x.DisplayName : x.LocalName,
                     x.DisplayName,
                     MaskPhone(x.PhoneNumber),
-                    online ? "在线" : failed ? "连接失败，请重新登录" : running ? "连接中/需要登录" : occupied ? "其他实例运行中" : "已停止",
+                    online ? L("Online") : failed ? L("StatusConnectionFailed") : running ? L("StatusConnectingLoginRequired") : occupied ? L("StatusOccupied") : L("Stopped"),
                     x.AutoStart,
                     x.AiEnabled,
-                    running ? "打开" : occupied ? "已占用" : "登录",
+                    running ? L("ActionOpen") : occupied ? L("ActionOccupied") : L("ActionLogin"),
                     !occupied);
             })
             .ToArray();
@@ -130,7 +133,7 @@ public partial class AccountManagerWindow : Window
     }
 
     private AccountRow Selected() => AccountsGrid.SelectedItem as AccountRow
-        ?? throw new InvalidOperationException("请先选择一个账户。");
+        ?? throw new InvalidOperationException(L("SelectAccountFirst"));
 
     private void Add_Click(object sender, RoutedEventArgs e)
     {
@@ -144,7 +147,7 @@ public partial class AccountManagerWindow : Window
         var row = Selected();
         if (!row.CanOpen)
             throw new InvalidOperationException(
-                "该账户正在另一个 Telegram 控制台进程中运行。请使用原窗口，或正常退出旧版本后再登录。");
+                L("AccountAlreadyRunningElsewhere"));
         if (AccountWorkspaceManager.IsRunning(row.UserId)) AccountWorkspaceManager.Show(row.UserId);
         else AccountWorkspaceManager.Open(_store.Load().Accounts[row.UserId]);
     });
@@ -165,7 +168,7 @@ public partial class AccountManagerWindow : Window
         if (!settings.Accounts.TryGetValue(userId, out var account)) return;
         account.AiEnabled = enabled;
         _store.SaveAccount(account);
-        CenterStatusText.Text = enabled ? $"已为 {account.LocalName} 启用 AI 功能" : $"已为 {account.LocalName} 关闭 AI 功能";
+        CenterStatusText.Text = enabled ? LF("AiEnabledForAccount", account.LocalName) : LF("AiDisabledForAccount", account.LocalName);
         RefreshRows();
     });
 
@@ -173,9 +176,9 @@ public partial class AccountManagerWindow : Window
     {
         var row = Selected();
         if (AccountWorkspaceManager.IsRunning(row.UserId))
-            throw new InvalidOperationException("请先停止该账户，再从列表移除。");
-        if (System.Windows.MessageBox.Show(this, $"从应用列表移除“{row.LocalName}”？\n本操作不会主动注销 Telegram Session。",
-                "确认移除", MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes) return;
+            throw new InvalidOperationException(L("StopAccountBeforeRemove"));
+        if (System.Windows.MessageBox.Show(this, LF("RemoveAccountMessage", row.LocalName),
+                L("RemoveAccountTitle"), MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes) return;
         _store.RemoveAccount(row.UserId);
         RefreshRows();
     });
@@ -188,7 +191,7 @@ public partial class AccountManagerWindow : Window
     {
         var window = new SettingsWindow(_settings, _store) { Owner = this };
         if (window.ShowDialog() == true)
-            CenterStatusText.Text = "全局设置已保存；代理变更将在账号重新连接时生效";
+            CenterStatusText.Text = L("GlobalSettingsSavedProxyReconnect");
     }
 
     private async void RefreshExceptions_Click(object sender, RoutedEventArgs e) => await RefreshExceptionsAsync();
@@ -204,18 +207,18 @@ public partial class AccountManagerWindow : Window
                 x.OccurredAt.ToLocalTime().ToString("yyyy-MM-dd HH:mm:ss"),
                 accounts.TryGetValue(x.AccountId, out var account)
                     ? string.IsNullOrWhiteSpace(account.LocalName) ? account.DisplayName : account.LocalName
-                    : x.AccountId == 0 ? "系统" : $"账号 {x.AccountId}",
+                    : x.AccountId == 0 ? L("System") : LF("AccountWithId", x.AccountId),
                 x.Level.ToString(),
                 x.Category,
                 x.Message,
                 x.TelegramStatus,
                 x.EmailStatus)).ToArray();
-            ExceptionSummaryText.Text = $"最近 {records.Count} 条异常，可在账号工作区配置通知目标";
+            ExceptionSummaryText.Text = LF("ExceptionCountSummary", records.Count);
         }
         catch (Exception ex)
         {
             _logger.Warning("ManagementCenter", "刷新异常中心失败", ex);
-            ExceptionSummaryText.Text = $"异常加载失败：{UserMessageFormatter.From(ex)}";
+            ExceptionSummaryText.Text = LF("ExceptionLoadFailed", UserMessageFormatter.From(ex));
         }
     }
 
@@ -233,13 +236,13 @@ public partial class AccountManagerWindow : Window
         {
             var snapshot = _resourceMonitor.Capture();
             ResourceMemoryText.Text = FormatBytes(snapshot.WorkingSetBytes);
-            ResourceMemoryDetailText.Text = $"专用 {FormatBytes(snapshot.PrivateMemoryBytes)} · 托管堆 {FormatBytes(snapshot.ManagedHeapBytes)}";
+            ResourceMemoryDetailText.Text = LF("ResourceMemoryDetail", FormatBytes(snapshot.PrivateMemoryBytes), FormatBytes(snapshot.ManagedHeapBytes));
             ResourceStorageText.Text = FormatBytes(snapshot.DataDirectoryBytes);
-            ResourceStorageDetailText.Text = $"媒体缓存 {FormatBytes(snapshot.MediaCacheBytes)}";
-            ResourceDiskText.Text = $"读 ↓ {FormatBytes(snapshot.DiskReadBytes)} · 写 ↑ {FormatBytes(snapshot.DiskWriteBytes)}";
-            ResourceDiskDetailText.Text = $"当前 ↓ {FormatRate(snapshot.DiskReadBytesPerSecond)} · ↑ {FormatRate(snapshot.DiskWriteBytesPerSecond)}";
-            ResourceNetworkText.Text = $"下载 ↓ {FormatBytes(snapshot.DownloadedBytes)} · 上传 ↑ {FormatBytes(snapshot.UploadedBytes)}";
-            ResourceNetworkDetailText.Text = $"当前 ↓ {FormatRate(snapshot.DownloadBytesPerSecond)} · ↑ {FormatRate(snapshot.UploadBytesPerSecond)} · 运行 {FormatUptime(snapshot.Uptime)}";
+            ResourceStorageDetailText.Text = LF("ResourceStorageDetail", FormatBytes(snapshot.MediaCacheBytes));
+            ResourceDiskText.Text = LF("ResourceDiskTotal", FormatBytes(snapshot.DiskReadBytes), FormatBytes(snapshot.DiskWriteBytes));
+            ResourceDiskDetailText.Text = LF("ResourceDiskRate", FormatRate(snapshot.DiskReadBytesPerSecond), FormatRate(snapshot.DiskWriteBytesPerSecond));
+            ResourceNetworkText.Text = LF("ResourceNetworkTotal", FormatBytes(snapshot.DownloadedBytes), FormatBytes(snapshot.UploadedBytes));
+            ResourceNetworkDetailText.Text = LF("ResourceNetworkRate", FormatRate(snapshot.DownloadBytesPerSecond), FormatRate(snapshot.UploadBytesPerSecond), FormatUptime(snapshot.Uptime));
         }
         catch (Exception ex)
         {
@@ -301,12 +304,12 @@ public partial class AccountManagerWindow : Window
     private void InitializeTrayIcon()
     {
         var resource = System.Windows.Application.GetResourceStream(new Uri("pack://application:,,,/Assets/AppIcon.ico"))
-                       ?? throw new InvalidOperationException("找不到应用图标资源");
+                       ?? throw new InvalidOperationException(L("AppIconNotFound"));
         using var sourceIcon = new System.Drawing.Icon(resource.Stream);
         _trayIcon = new System.Windows.Forms.NotifyIcon
         {
             Icon = (System.Drawing.Icon)sourceIcon.Clone(),
-            Text = "TelegramConsole 管理中心",
+            Text = L("ManagementCenterTitle"),
             Visible = true
         };
         _trayIcon.DoubleClick += (_, _) => Dispatcher.BeginInvoke(ShowCenter);
@@ -318,16 +321,16 @@ public partial class AccountManagerWindow : Window
         if (_trayIcon is null) return;
         var oldMenu = _trayIcon.ContextMenuStrip;
         var menu = new System.Windows.Forms.ContextMenuStrip();
-        menu.Items.Add("TelegramConsole 管理中心").Enabled = false;
+        menu.Items.Add(L("ManagementCenterTitle")).Enabled = false;
         menu.Items.Add(new System.Windows.Forms.ToolStripSeparator());
-        menu.Items.Add("显示管理中心", null, (_, _) => Dispatcher.BeginInvoke(ShowCenter));
+        menu.Items.Add(L("ShowManagementCenter"), null, (_, _) => Dispatcher.BeginInvoke(ShowCenter));
         foreach (var workspace in AccountWorkspaceManager.RunningWorkspaces())
         {
             var label = $"{(workspace.IsOnline ? "●" : "○")} {workspace.DisplayName}";
             menu.Items.Add(label, null, (_, _) => Dispatcher.BeginInvoke(workspace.Window.ShowWorkspace));
         }
         menu.Items.Add(new System.Windows.Forms.ToolStripSeparator());
-        menu.Items.Add("退出应用", null, (_, _) => Dispatcher.BeginInvoke(ExitApplication));
+        menu.Items.Add(L("ExitApplication"), null, (_, _) => Dispatcher.BeginInvoke(ExitApplication));
         _trayIcon.ContextMenuStrip = menu;
         oldMenu?.Dispose();
     }
@@ -338,7 +341,7 @@ public partial class AccountManagerWindow : Window
         e.Cancel = true;
         ShowInTaskbar = false;
         Hide();
-        _trayIcon?.ShowBalloonTip(1800, "TelegramConsole 仍在运行", "账号和定时任务继续运行，双击托盘图标可恢复管理中心。", System.Windows.Forms.ToolTipIcon.Info);
+        _trayIcon?.ShowBalloonTip(1800, L("ApplicationStillRunning"), L("ApplicationStillRunningMessage"), System.Windows.Forms.ToolTipIcon.Info);
     }
 
     private void Application_DispatcherUnhandledException(
@@ -346,7 +349,7 @@ public partial class AccountManagerWindow : Window
         System.Windows.Threading.DispatcherUnhandledExceptionEventArgs e)
     {
         _logger.Error("Application", "管理中心捕获未处理的界面异常", e.Exception);
-        CenterStatusText.Text = $"界面异常：{UserMessageFormatter.From(e.Exception)}";
+        CenterStatusText.Text = LF("UiException", UserMessageFormatter.From(e.Exception));
         e.Handled = true;
     }
 
@@ -366,8 +369,8 @@ public partial class AccountManagerWindow : Window
 
     private void ExitApplication()
     {
-        if (System.Windows.MessageBox.Show(this, "退出后将停止所有账号、监控和定时任务。确定退出？",
-                "退出应用", MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes) return;
+        if (System.Windows.MessageBox.Show(this, L("ExitApplicationMessage"),
+                L("ExitApplication"), MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes) return;
         _exitRequested = true;
         AccountWorkspaceManager.StopAll();
         DisposeResources();
@@ -398,7 +401,7 @@ public partial class AccountManagerWindow : Window
     private void Run(Action action)
     {
         try { action(); }
-        catch (Exception ex) { System.Windows.MessageBox.Show(this, ex.Message, "操作失败", MessageBoxButton.OK, MessageBoxImage.Warning); }
+        catch (Exception ex) { System.Windows.MessageBox.Show(this, ex.Message, L("OperationFailed"), MessageBoxButton.OK, MessageBoxImage.Warning); }
     }
 
     private static string MaskPhone(string phone)

@@ -286,6 +286,35 @@
   </main>
 
   <script>
+    let translations = {};
+    const translate = (key, fallback = key) => translations[key] ?? fallback;
+    async function applyLanguage() {
+      try {
+        const settings = await fetch('/settings/language', { cache: 'no-store' }).then(response => response.ok ? response.json() : {});
+        const preference = settings.language || '';
+        const language = preference === 'zh-CN' || preference === 'en-US'
+          ? preference
+          : (navigator.language || '').toLowerCase().startsWith('zh') ? 'zh-CN' : 'en-US';
+        document.documentElement.lang = language;
+        if (language !== 'en-US') return;
+        translations = await fetch('/locales/en-US.json', { cache: 'no-store' }).then(response => response.ok ? response.json() : {});
+        document.title = translate('登录') + ' - TelegramConsole';
+        const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+        const nodes = [];
+        while (walker.nextNode()) nodes.push(walker.currentNode);
+        nodes.forEach(node => {
+          const source = node.nodeValue, trimmed = source.trim(), value = translate(trimmed, '');
+          if (trimmed && value) node.nodeValue = source.replace(trimmed, value);
+        });
+        document.querySelectorAll('[placeholder],[title],[aria-label]').forEach(element => {
+          ['placeholder', 'title', 'aria-label'].forEach(attribute => {
+            const value = element.getAttribute(attribute), translated = translate(value, '');
+            if (translated) element.setAttribute(attribute, translated);
+          });
+        });
+      } catch { /* Login remains usable even if the language preference cannot be loaded. */ }
+    }
+
     const form = document.getElementById('login-form');
     const submit = document.getElementById('submit');
     const submitText = document.getElementById('submit-text');
@@ -296,8 +325,8 @@
     passwordToggle.addEventListener('click', () => {
       const showing = password.type === 'text';
       password.type = showing ? 'password' : 'text';
-      passwordToggle.setAttribute('aria-label', showing ? '显示密码' : '隐藏密码');
-      passwordToggle.title = showing ? '显示密码' : '隐藏密码';
+      passwordToggle.setAttribute('aria-label', showing ? translate('显示密码') : translate('隐藏密码'));
+      passwordToggle.title = showing ? translate('显示密码') : translate('隐藏密码');
       password.focus();
     });
 
@@ -305,7 +334,7 @@
       event.preventDefault();
       submit.disabled = true;
       submit.classList.add('loading');
-      submitText.textContent = '登录中…';
+      submitText.textContent = translate('登录中…');
       error.textContent = '';
       try {
         const response = await fetch('/auth/login', {
@@ -319,17 +348,18 @@
         });
         if (!response.ok) {
           const problem = await response.json().catch(() => ({}));
-          throw new Error(problem.detail || '登录失败');
+          throw new Error(problem.detail || translate('登录失败'));
         }
         location.replace('/index.html?v=20260720-web-sync');
       } catch (ex) {
-        error.textContent = ex.message || '登录失败，请稍后重试';
+        error.textContent = ex.message || translate('登录失败，请稍后重试');
       } finally {
         submit.disabled = false;
         submit.classList.remove('loading');
-        submitText.textContent = '登 录';
+        submitText.textContent = translate('登 录');
       }
     });
+    applyLanguage();
   </script>
 </body>
 </html>
