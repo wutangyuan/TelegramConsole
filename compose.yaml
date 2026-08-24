@@ -3,6 +3,11 @@ services:
     build:
       context: .
       dockerfile: Dockerfile
+      args:
+        HTTP_PROXY: ${HTTP_PROXY:-}
+        HTTPS_PROXY: ${HTTPS_PROXY:-}
+        ALL_PROXY: ${ALL_PROXY:-}
+        NO_PROXY: ${NO_PROXY:-127.0.0.1,localhost}
     image: telegramconsole-nas:local
     container_name: telegramconsole-nas
     restart: unless-stopped
@@ -11,6 +16,10 @@ services:
       TELEGRAMCONSOLE_DATA_DIR: /app/data
       TELEGRAMCONSOLE_ADMIN_PASSWORD: ${TELEGRAMCONSOLE_ADMIN_PASSWORD:?请在 .env 中设置管理密码}
       TZ: ${TZ:-Asia/Shanghai}
+      HTTP_PROXY: ${HTTP_PROXY:-}
+      HTTPS_PROXY: ${HTTPS_PROXY:-}
+      ALL_PROXY: ${ALL_PROXY:-}
+      NO_PROXY: ${NO_PROXY:-127.0.0.1,localhost}
     ports:
       - "${TELEGRAMCONSOLE_PORT:-5080}:8080"
     volumes:

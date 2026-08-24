@@ -769,9 +769,11 @@ public sealed class TelegramService : ITelegramService
             allowFailedRetry: false, allowUnknownRetry: false);
     }
 
-    public async Task SendScheduledAsync(ScheduledMessage schedule)
+    public async Task SendScheduledAsync(ScheduledMessage schedule, bool manual = false)
     {
-        var key = $"schedule:{schedule.Id:N}:{DateOnly.FromDateTime(DateTime.Now):yyyyMMdd}";
+        var key = manual
+            ? $"schedule-manual:{schedule.Id:N}:{DateTimeOffset.UtcNow:yyyyMMddHHmmssfff}:{Guid.NewGuid():N}"
+            : $"schedule:{schedule.Id:N}:{DateOnly.FromDateTime(DateTime.Now):yyyyMMdd}";
         await SendReliableAsync(
             schedule.ChatId, schedule.ChatKind, schedule.ChatTitle, "Schedule", schedule.Message, key,
             allowFailedRetry: true, allowUnknownRetry: false);

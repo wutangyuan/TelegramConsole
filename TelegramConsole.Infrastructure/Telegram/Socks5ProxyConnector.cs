@@ -11,8 +11,13 @@ internal static class Socks5ProxyConnector
         var tcp = new TcpClient();
         try
         {
-            ConfigureSocket(tcp);
             await tcp.ConnectAsync(proxy.Host, proxy.Port);
+            // Accessing TcpClient.Client before a hostname connection forces a
+            // single socket to be created. On Linux, ConnectAsync may need to
+            // try more than one resolved endpoint and cannot reuse that socket
+            // after a failed attempt. Configure it only after the connection
+            // has selected and connected the usable endpoint.
+            ConfigureSocket(tcp);
             var stream = tcp.GetStream();
             var useAuthentication = !string.IsNullOrEmpty(proxy.UserName);
             var greeting = useAuthentication

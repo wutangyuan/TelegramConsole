@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <title>TelegramConsole NAS</title>
-  <link rel="stylesheet" href="/styles.css?v=20260720-web-sync">
+  <link rel="stylesheet" href="/styles.css?v=20260824-wpf-parity">
 </head>
 <body>
   <header class="topbar">
@@ -19,6 +19,7 @@
         <button class="nav-item" data-page="monitor">◉ <span>群消息监控</span></button>
         <button class="nav-item" data-page="schedules">◷ <span>定时任务</span></button>
         <button class="nav-item" data-page="intervals">◴ <span>间隔分析</span></button>
+        <button class="nav-item" data-page="tools">⌘ <span>效率工具</span></button>
         <button class="nav-item" data-page="ai">✦ <span>AI 助手</span></button>
         <button class="nav-item" data-page="mentions">＠ <span>@我的消息</span></button>
         <button class="nav-item" data-page="exceptions">△ <span>异常中心</span></button>
@@ -51,29 +52,99 @@
 
       <section id="chatPage" class="page">
         <div class="page-title"><div><h1>消息终端</h1><p>显示后台实时收到的最近 300 条消息。</p></div></div>
-        <div class="toolbar toolbar-wrap"><label>账户<select id="chatAccount"></select></label><label>类型<select id="chatDialogType"><option value="All">全部会话</option><option value="User">私聊</option><option value="Group">群聊与频道</option><option value="Bot">机器人</option></select></label><label class="grow">会话<select id="chatDialog"></select></label><button id="loadDialogsButton" class="secondary">加载会话</button><button id="refreshDialogsButton" class="secondary" title="从 Telegram 服务端重新同步会话，已退出的群组会移除">刷新 Telegram 会话</button><div class="view-switch" aria-label="消息视图"><button id="terminalViewButton" class="active" type="button">终端</button><button id="visualViewButton" type="button">可视化</button></div></div>
-        <div id="messageTerminal" class="terminal"><div class="terminal-empty">请选择在线账户并加载会话</div></div>
-        <div id="messageVisual" class="visual-chat" hidden><div class="terminal-empty">请选择会话</div></div>
+        <div class="toolbar toolbar-wrap"><label>账户<select id="chatAccount"></select></label><label>类型<select id="chatDialogType"><option value="All">全部会话</option><option value="User">私聊</option><option value="Group">群聊与频道</option><option value="Bot">机器人</option></select></label><label class="grow">会话<select id="chatDialog" data-searchable data-search-placeholder="搜索会话"></select></label><label>转发到<select id="chatForwardTarget" data-searchable data-search-placeholder="搜索转发目标"></select></label><button id="loadDialogsButton" class="secondary">加载会话</button><button id="refreshDialogsButton" class="secondary" title="从 Telegram 服务端重新同步会话，已退出的群组会移除">刷新 Telegram 会话</button><div class="view-switch" aria-label="消息视图"><button id="terminalViewButton" class="active" type="button">终端</button><button id="visualViewButton" type="button">可视化</button><button id="splitViewButton" type="button">分屏</button></div></div>
+        <div id="chatViews" class="chat-views"><div id="messageTerminal" class="terminal"><div class="terminal-empty">请选择在线账户并加载会话</div></div><div id="messageVisual" class="visual-chat" hidden><div class="terminal-empty">请选择会话</div></div></div>
         <div id="composeBar" class="compose-bar" hidden><span id="composeText"></span><button type="button" onclick="cancelCompose()" aria-label="取消回复或编辑">×</button></div>
         <div class="send-row"><textarea id="messageInput" rows="2" placeholder="输入消息；Enter 发送，Alt+Enter 换行" autocomplete="off"></textarea><button id="sendButton" class="primary" disabled>发送</button></div>
       </section>
 
       <section id="monitorPage" class="page">
         <div class="page-title"><div><h1>群消息监控</h1><p>实时汇总所选账户收到的群组与频道消息，最多保留最近 300 条。</p></div><button id="clearMonitorButton" class="secondary">清空显示</button></div>
-        <div class="toolbar"><label>账户<select id="monitorAccount"></select></label><label class="grow">群聊筛选<select id="monitorDialog"><option value="">全部群聊与频道</option></select></label><button id="refreshMonitorButton" class="secondary">刷新</button></div>
+        <div class="toolbar"><label>账户<select id="monitorAccount"></select></label><label class="grow">群聊筛选<select id="monitorDialog" data-searchable data-search-placeholder="搜索群聊或频道"><option value="">全部群聊与频道</option></select></label><button id="refreshMonitorButton" class="secondary">刷新</button></div>
         <div id="monitorTerminal" class="terminal monitor-terminal"><div class="terminal-empty">请选择在线账户</div></div>
       </section>
 
       <section id="schedulesPage" class="page">
         <div class="page-title"><div><h1>定时任务</h1><p>任务由 NAS 后台 Quartz 调度，不依赖浏览器保持打开。</p></div><button id="newScheduleButton" class="primary">＋ 新建任务</button></div>
         <div class="toolbar"><label>账户<select id="scheduleAccount"></select></label><button id="refreshSchedulesButton" class="secondary">刷新任务</button></div>
-        <div class="panel table-wrap"><table><thead><tr><th>状态</th><th>目标</th><th>周期</th><th>时间</th><th>内容</th><th>操作</th></tr></thead><tbody id="scheduleRows"><tr><td colspan="6" class="muted">请选择账户</td></tr></tbody></table></div>
+        <div class="panel table-wrap"><table><thead><tr><th>账户</th><th>状态</th><th>目标</th><th>周期</th><th>时间</th><th>内容</th><th>操作</th></tr></thead><tbody id="scheduleRows"><tr><td colspan="7" class="muted">正在加载全部任务</td></tr></tbody></table></div>
       </section>
 
       <section id="intervalsPage" class="page">
         <div class="page-title"><div><h1>间隔聊天分析</h1><p>消息不足时保留累计窗口，达到阈值并成功发送后才开始下一轮。</p></div><button id="newIntervalButton" class="primary">＋ 新建规则</button></div>
         <div class="toolbar"><label>账户<select id="intervalAccount"></select></label><button id="refreshIntervalsButton" class="secondary">刷新规则</button></div>
         <div class="panel table-wrap"><table><thead><tr><th>状态</th><th>名称</th><th>来源</th><th>发送目标</th><th>间隔</th><th>累计/最低</th><th>上次发送</th><th>上次结果</th><th>操作</th></tr></thead><tbody id="intervalRows"><tr><td colspan="9" class="muted">请选择账户</td></tr></tbody></table></div>
+      </section>
+
+      <section id="toolsPage" class="page">
+        <div class="page-title"><div><h1>效率工具</h1><p>对齐 WPF 版的消息搜索、Telegram 服务端定时消息、自动化规则、云草稿和聊天文件夹。</p></div><button id="toolsRefreshDialogsButton" class="secondary">刷新 Telegram 会话</button></div>
+        <div class="toolbar"><label>账户<select id="toolsAccount"></select></label></div>
+        <div class="tool-tabs" role="tablist">
+          <button type="button" class="active" data-tool-panel="messageSearchTool">消息搜索与操作</button>
+          <button type="button" data-tool-panel="serverScheduleTool">服务端定时消息</button>
+          <button type="button" data-tool-panel="automationTool">自动化规则</button>
+          <button type="button" data-tool-panel="draftFolderTool">云草稿与文件夹</button>
+        </div>
+
+        <div id="messageSearchTool" class="tool-panel active">
+          <div class="toolbar toolbar-wrap">
+            <label>搜索范围<select id="toolSearchDialog" data-searchable data-search-placeholder="搜索会话"><option value="">全部会话</option></select></label>
+            <label class="grow">关键词<input id="toolSearchKeyword" placeholder="输入消息关键词"></label>
+            <label>话题<select id="toolSearchTopic"><option value="">全部话题</option></select></label>
+            <button id="toolLoadTopicsButton" class="secondary">读取话题</button><button id="toolSearchButton" class="primary">搜索</button>
+          </div>
+          <div class="panel table-wrap tool-table"><table><thead><tr><th>选择</th><th>时间</th><th>来源</th><th>会话</th><th>话题</th><th>发送人</th><th>内容</th></tr></thead><tbody id="toolSearchRows"><tr><td colspan="7" class="muted">请输入关键词搜索</td></tr></tbody></table></div>
+          <div class="panel tool-actions-panel">
+            <label class="grow">回复、引用回复或编辑内容<textarea id="toolOperationText" rows="3"></textarea></label>
+            <label>转发目标<select id="toolForwardTarget" data-searchable data-search-placeholder="搜索转发目标"></select></label>
+            <div class="tool-action-buttons"><button id="toolReplyButton" class="secondary">回复</button><button id="toolQuoteReplyButton" class="secondary">引用回复</button><button id="toolEditMessageButton" class="secondary">编辑</button><button id="toolDeleteMessageButton" class="secondary danger">删除</button><button id="toolForwardButton" class="secondary">转发</button><button id="toolCopyLinkButton" class="secondary">复制链接</button></div>
+          </div>
+        </div>
+
+        <div id="serverScheduleTool" class="tool-panel">
+          <div class="toolbar toolbar-wrap">
+            <label>发送到<select id="serverScheduleDialog" data-searchable data-search-placeholder="搜索发送目标"></select></label>
+            <label>发送时间<input id="serverScheduleAt" type="datetime-local"></label>
+            <label class="grow">消息内容<input id="serverScheduleText" value="今日签到"></label>
+            <button id="createServerScheduleButton" class="primary">创建</button><button id="refreshServerSchedulesButton" class="secondary">刷新</button><button id="deleteServerSchedulesButton" class="secondary danger">删除选中</button>
+          </div>
+          <div class="panel table-wrap"><table><thead><tr><th>选择</th><th>ID</th><th>发送时间</th><th>会话</th><th>内容</th></tr></thead><tbody id="serverScheduleRows"><tr><td colspan="5" class="muted">请选择会话</td></tr></tbody></table></div>
+        </div>
+
+        <div id="automationTool" class="tool-panel">
+          <form id="automationForm" class="panel tools-form">
+            <input id="automationRuleId" type="hidden">
+            <div class="form-grid">
+              <label>规则名称<input id="automationName" value="新规则" required></label>
+              <label>触发条件<select id="automationTrigger"><option value="Keyword">关键词</option><option value="RegularExpression">正则表达式</option><option value="Mention">@我的消息</option><option value="Chat">指定会话</option><option value="Sender">发送人</option></select></label>
+              <label class="wide">匹配内容<input id="automationPattern" placeholder="关键词、正则表达式或发送人；@我和指定会话可留空"></label>
+              <label>限定会话<select id="automationChat" data-searchable data-search-placeholder="搜索限定会话"><option value="">不限会话</option></select></label>
+              <label>执行动作<select id="automationAction"><option value="LogOnly">仅写日志</option><option value="Telegram">发送到 Telegram</option><option value="Email">发送邮件</option></select></label>
+              <label>Telegram 目标<select id="automationTarget" data-searchable data-search-placeholder="搜索发送目标"><option value="">请选择目标</option></select></label>
+              <label>收件邮箱<input id="automationEmail" type="email"></label>
+              <label class="wide">消息模板<input id="automationTemplate" value="规则 {规则} 命中：[{群聊}] {发送人}: {内容}"></label>
+              <label class="check"><input id="automationEnabled" type="checkbox" checked> 启用规则</label>
+            </div>
+            <div class="dialog-actions"><button id="newAutomationRuleButton" type="button" class="secondary">新建</button><button type="submit" class="primary">保存规则</button></div>
+          </form>
+          <div class="panel table-wrap"><table><thead><tr><th>状态</th><th>名称</th><th>触发</th><th>匹配</th><th>动作</th><th>模板</th><th>操作</th></tr></thead><tbody id="automationRows"><tr><td colspan="7" class="muted">暂无自动化规则</td></tr></tbody></table></div>
+        </div>
+
+        <div id="draftFolderTool" class="tool-panel">
+          <div class="tools-columns">
+            <div class="panel tools-form">
+              <div class="panel-head"><div><h2>Telegram 云草稿</h2><p>草稿会同步到 Telegram 客户端。</p></div></div>
+              <label>会话<select id="draftDialog" data-searchable data-search-placeholder="搜索草稿会话"></select></label><label>草稿内容<textarea id="draftText" rows="10"></textarea></label>
+              <div class="settings-actions"><button id="loadDraftButton" class="secondary">读取</button><button id="saveDraftButton" class="primary">保存</button><button id="clearDraftButton" class="secondary danger">清空</button></div>
+            </div>
+            <div class="panel tools-form">
+              <div class="panel-head"><div><h2>聊天文件夹</h2><p>选择多个会话，创建 Telegram 自定义文件夹。</p></div></div>
+              <label>文件夹名称<input id="folderName"></label><label>包含会话<select id="folderDialogs" multiple size="10"></select></label>
+              <div class="settings-actions"><button id="createFolderButton" class="primary">创建文件夹</button><button id="refreshFoldersButton" class="secondary">刷新列表</button></div>
+              <div class="table-wrap"><table><thead><tr><th>ID</th><th>名称</th><th>会话数</th></tr></thead><tbody id="folderRows"><tr><td colspan="3" class="muted">尚未读取</td></tr></tbody></table></div>
+            </div>
+          </div>
+        </div>
       </section>
 
       <section id="aiPage" class="page">
@@ -98,16 +169,36 @@
             <div class="panel-head"><div><h2>会话摘要</h2><p>读取所选会话最近消息，生成摘要；结果仅显示在这里。</p></div></div>
             <div class="settings-form">
               <label>会话账户<select id="aiAccount"></select></label>
-              <label>会话<select id="aiDialog"></select></label>
+              <label>会话<select id="aiDialog" data-searchable data-search-placeholder="搜索会话"></select></label>
               <div class="settings-actions"><button id="aiLoadDialogsButton" type="button" class="secondary">加载会话</button><button id="aiSummaryButton" type="button" class="primary">生成摘要</button></div>
-              <textarea id="aiResult" rows="10" readonly placeholder="AI 生成的摘要或草稿会显示在这里"></textarea>
+              <textarea id="aiResult" rows="8" readonly placeholder="AI 生成的摘要、问答或草稿会显示在这里"></textarea>
+              <label>针对当前会话提问<textarea id="aiQuestion" rows="3" placeholder="输入问题，AI 会结合当前会话上下文回答"></textarea></label>
+              <div class="settings-actions"><button id="aiAskButton" type="button" class="primary">询问 AI</button><button id="aiClearConversationButton" type="button" class="secondary">清空问答记录</button></div>
             </div>
           </div>
+        </div>
+        <div class="panel ai-rules-panel">
+          <div class="panel-head"><div><h2>AI 自动群回复（仅指定成员）</h2><p>默认不会自动发送；只有明确开启“允许自动发送”并选定成员后才会回复。</p></div></div>
+          <form id="aiAutoRuleForm" class="tools-form">
+            <input id="aiAutoRuleId" type="hidden">
+            <div class="form-grid">
+              <label>群聊<select id="aiAutoChat" data-searchable data-search-placeholder="搜索群聊"></select></label>
+              <label>指定成员<select id="aiAutoMembers" multiple size="6"></select></label>
+              <label class="wide">角色/规则<textarea id="aiAutoInstruction" rows="3">用简洁、友好的语气回答对方的问题；不确定时坦诚说明。</textarea></label>
+              <label>冷却秒数<input id="aiAutoCooldown" type="number" min="10" max="86400" value="120"></label>
+              <label>每日上限<input id="aiAutoDailyLimit" type="number" min="0" max="1000" value="20"></label>
+              <label class="check"><input id="aiAutoEnabled" type="checkbox" checked> 启用规则</label>
+              <label class="check"><input id="aiAutoFilterBots" type="checkbox" checked> 过滤机器人</label>
+              <label class="check"><input id="aiAutoSend" type="checkbox"> 允许自动发送</label>
+            </div>
+            <div class="dialog-actions"><button id="newAiAutoRuleButton" type="button" class="secondary">新建</button><button type="submit" class="primary">保存规则</button></div>
+          </form>
+          <div class="table-wrap"><table><thead><tr><th>状态</th><th>群聊</th><th>指定成员</th><th>发送模式</th><th>冷却/上限</th><th>最近状态</th><th>操作</th></tr></thead><tbody id="aiAutoRows"><tr><td colspan="7" class="muted">暂无 AI 自动回复规则</td></tr></tbody></table></div>
         </div>
       </section>
 
       <section id="mentionsPage" class="page">
-        <div class="page-title"><div><h1>@我的消息</h1><p>按 Telegram 账户隔离保存被提及的消息及通知状态。</p></div><button id="refreshMentionsButton" class="secondary">刷新记录</button></div>
+        <div class="page-title"><div><h1>@我的消息</h1><p>按 Telegram 账户隔离保存被提及的消息及通知状态。</p></div><div><button id="mentionAlertSettingsButton" class="secondary">转发通知设置</button><button id="refreshMentionsButton" class="secondary">刷新记录</button></div></div>
         <div class="toolbar"><label>账户<select id="mentionAccount"></select></label><label class="grow">关键词<input id="mentionKeyword" placeholder="搜索群聊、发送人或消息内容"></label><button id="searchMentionsButton" class="primary">查询</button></div>
         <div class="panel table-wrap"><table><thead><tr><th>发生时间</th><th>群聊</th><th>发送人</th><th>消息内容</th><th>通知状态</th></tr></thead><tbody id="mentionRows"><tr><td colspan="5" class="muted">请选择账户</td></tr></tbody></table></div>
       </section>
@@ -215,28 +306,58 @@
 
   <dialog id="scheduleDialog">
     <form id="scheduleForm" method="dialog">
-      <div class="dialog-head"><h2>新建定时任务</h2><button type="button" class="icon-button close-dialog">×</button></div>
+      <input id="taskScheduleId" type="hidden">
+      <div class="dialog-head"><h2 id="scheduleDialogTitle">新建定时任务</h2><button type="button" class="icon-button close-dialog">×</button></div>
       <div class="form-grid">
         <label>账户<select id="taskAccount" required></select></label>
-        <label>目标会话<select id="taskDialog" required></select></label>
+        <label>目标会话<select id="taskDialog" data-searchable data-search-placeholder="搜索目标会话" required></select></label>
         <label>时间<input name="time" type="time" value="08:00" required></label>
-        <label>周期<select name="period"><option value="Daily">每天</option><option value="Weekly">每周一</option></select></label>
+        <label>周期<select id="taskPeriod" name="period"><option value="Daily">每天</option><option value="Weekly">每周</option></select></label>
+        <fieldset id="taskWeekDays" class="weekday-picker wide" hidden>
+          <legend>执行星期（可多选）</legend>
+          <div class="weekday-options">
+            <label><input type="checkbox" name="weekDays" value="Monday" checked> 周一</label>
+            <label><input type="checkbox" name="weekDays" value="Tuesday"> 周二</label>
+            <label><input type="checkbox" name="weekDays" value="Wednesday"> 周三</label>
+            <label><input type="checkbox" name="weekDays" value="Thursday"> 周四</label>
+            <label><input type="checkbox" name="weekDays" value="Friday"> 周五</label>
+            <label><input type="checkbox" name="weekDays" value="Saturday"> 周六</label>
+            <label><input type="checkbox" name="weekDays" value="Sunday"> 周日</label>
+          </div>
+        </fieldset>
         <label class="wide">消息内容<input name="message" value="今日签到" required></label>
+        <label class="wide">Telegram 完成通知<select id="taskConfirmationTarget" data-searchable data-search-placeholder="搜索通知目标"><option value="">不发送 Telegram 完成通知</option></select></label>
+        <label>完成通知邮箱<input name="confirmationEmail" type="email" placeholder="留空表示不发送邮件"></label>
+        <label class="wide">完成通知内容<input name="confirmationText" value="签到完成：{群聊}，时间 {时间}" placeholder="支持 {群聊} 和 {时间}"></label>
         <label class="check"><input name="enabled" type="checkbox" checked> 启用任务</label>
       </div>
       <div class="dialog-actions"><button type="button" class="secondary close-dialog">取消</button><button type="submit" class="primary">保存任务</button></div>
     </form>
   </dialog>
 
+  <dialog id="mentionAlertDialog">
+    <form id="mentionAlertForm" method="dialog">
+      <div class="dialog-head"><h2>@我的消息转发通知</h2><button type="button" class="icon-button close-dialog">×</button></div>
+      <p class="hint">当群聊中有人 @ 当前账户时，将消息摘要自动发送到选定的机器人或私聊。设置按 Telegram 账户独立保存。</p>
+      <div class="form-grid">
+        <label>账户<select id="mentionAlertAccount" required></select></label>
+        <label class="wide">转发到<select id="mentionAlertTarget" data-searchable data-search-placeholder="搜索机器人或私聊"><option value="">请选择机器人或私聊</option></select></label>
+        <label class="check wide"><input id="mentionAlertEnabled" type="checkbox"> 启用 @我的消息自动转发通知</label>
+      </div>
+      <div class="dialog-actions"><button id="testMentionAlertButton" type="button" class="secondary">发送测试通知</button><button type="button" class="secondary close-dialog">取消</button><button type="submit" class="primary">保存设置</button></div>
+    </form>
+  </dialog>
+
   <dialog id="intervalDialog">
     <form id="intervalForm" method="dialog">
-      <div class="dialog-head"><h2>新建间隔分析规则</h2><button type="button" class="icon-button close-dialog">×</button></div>
+      <input id="intervalRuleId" type="hidden">
+      <div class="dialog-head"><h2 id="intervalDialogTitle">新建间隔分析规则</h2><button type="button" class="icon-button close-dialog">×</button></div>
       <p class="hint">每到间隔点读取来源会话最近记录；低于最低消息数时不发送，并继续累计到下一间隔。</p>
       <div class="form-grid">
         <label>账户<select id="intervalTaskAccount" required></select></label>
         <label>名称<input name="name" value="聊天简报" required></label>
-        <label>来源会话<select id="intervalSourceDialog" required></select></label>
-        <label>发送目标<select id="intervalTargetDialog" required></select></label>
+        <label>来源会话<select id="intervalSourceDialog" data-searchable data-search-placeholder="搜索来源会话" required></select></label>
+        <label>发送目标<select id="intervalTargetDialog" data-searchable data-search-placeholder="搜索发送目标" required></select></label>
         <label>间隔分钟<input name="intervalMinutes" type="number" min="1" max="1440" value="3" required></label>
         <label>最低消息数<input name="minimumMessageCount" type="number" min="1" max="300" value="5" required></label>
         <label>摘要保留行数<input name="summaryLineCount" type="number" min="1" max="30" value="8" required></label>
@@ -259,17 +380,17 @@
       <div class="form-grid">
         <label>账户<select id="exceptionAlertAccount" required></select></label>
         <label>最低级别<select id="exceptionAlertLevel"><option value="Error">Error 及以上</option><option value="Critical">仅 Critical</option></select></label>
-        <label class="wide">Telegram 接收目标<select id="exceptionAlertTelegramTarget"><option value="">不发送 Telegram 通知</option></select></label>
+        <label class="wide">Telegram 接收目标<select id="exceptionAlertTelegramTarget" data-searchable data-search-placeholder="搜索接收目标"><option value="">不发送 Telegram 通知</option></select></label>
         <label class="wide">通知邮箱<input id="exceptionAlertEmail" type="email" placeholder="仅作为已开启的邮件通知接收地址"></label>
         <label class="check"><input id="exceptionAlertTelegramEnabled" type="checkbox"> 启用异常 Telegram 通知</label>
         <label class="check"><input id="exceptionAlertEmailEnabled" type="checkbox"> 启用异常邮件通知</label>
         <label class="check wide"><input id="exceptionAlertManualLoginEnabled" type="checkbox"> 账户断线且需手动登录时发送邮件提醒</label>
       </div>
-      <div class="dialog-actions"><button type="button" class="secondary close-dialog">取消</button><button type="submit" class="primary">保存通知配置</button></div>
+      <div class="dialog-actions"><button id="testExceptionAlertButton" type="button" class="secondary">发送测试通知</button><button type="button" class="secondary close-dialog">取消</button><button type="submit" class="primary">保存通知配置</button></div>
     </form>
   </dialog>
 
   <div id="toast" class="toast"></div>
-  <script src="/app.js?v=20260720-web-sync"></script>
+  <script src="/app.js?v=20260824-wpf-parity"></script>
 </body>
 </html>

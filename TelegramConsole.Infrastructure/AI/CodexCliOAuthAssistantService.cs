@@ -65,8 +65,8 @@ public sealed class CodexCliOAuthAssistantService
             timeout.CancelAfter(TimeSpan.FromSeconds(300));
             // Read both redirected streams immediately; otherwise a verbose CLI progress stream can
             // fill its pipe and block before the process exits.
-            var stdoutTask = process.StandardOutput.ReadToEndAsync(timeout.Token);
-            var stderrTask = process.StandardError.ReadToEndAsync(timeout.Token);
+            var stdoutTask = process.StandardOutput.ReadToEndAsync();
+            var stderrTask = process.StandardError.ReadToEndAsync();
             await process.WaitForExitAsync(timeout.Token);
             var stderr = await stderrTask;
             if (process.ExitCode != 0)

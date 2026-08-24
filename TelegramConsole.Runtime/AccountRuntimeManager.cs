@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using System.Text.RegularExpressions;
 using TelegramConsole.Core;
 using TelegramConsole.AI;
 using TelegramConsole.Infrastructure;
@@ -91,6 +92,34 @@ public sealed class AccountRuntimeManager : IAsyncDisposable
         Get(id).LoadAvailableReactionsAsync(dialog);
     public Task SendReactionAsync(Guid id, int messageId, DialogItem dialog, string emoji) =>
         Get(id).SendReactionAsync(messageId, dialog, emoji);
+    public Task<string> DownloadMediaAsync(Guid id, DialogItem dialog, int messageId) =>
+        Get(id).DownloadMediaAsync(dialog, messageId);
+    public Task<string?> DownloadMediaThumbnailAsync(Guid id, DialogItem dialog, int messageId) =>
+        Get(id).DownloadMediaThumbnailAsync(dialog, messageId);
+    public Task<IReadOnlyList<MessageSearchResult>> SearchMessagesAsync(Guid id, string query, DialogItem? dialog = null, int limit = 100) =>
+        Get(id).SearchMessagesAsync(query, dialog, limit);
+    public Task<IReadOnlyList<ForumTopicItem>> LoadForumTopicsAsync(Guid id, DialogItem dialog) =>
+        Get(id).LoadForumTopicsAsync(dialog);
+    public Task<ServerScheduledMessage> ScheduleServerMessageAsync(Guid id, DialogItem dialog, string text, DateTime sendAt) =>
+        Get(id).ScheduleServerMessageAsync(dialog, text, sendAt);
+    public Task<IReadOnlyList<ServerScheduledMessage>> LoadServerScheduledMessagesAsync(Guid id, DialogItem dialog) =>
+        Get(id).LoadServerScheduledMessagesAsync(dialog);
+    public Task DeleteServerScheduledMessagesAsync(Guid id, DialogItem dialog, IReadOnlyCollection<int> messageIds) =>
+        Get(id).DeleteServerScheduledMessagesAsync(dialog, messageIds);
+    public Task ForwardMessagesAsync(Guid id, DialogItem source, IReadOnlyCollection<int> messageIds, DialogItem target) =>
+        Get(id).ForwardMessagesAsync(source, messageIds, target);
+    public string GetMessageLink(Guid id, DialogItem dialog, int messageId) => Get(id).GetMessageLink(dialog, messageId);
+    public Task SaveCloudDraftAsync(Guid id, DialogItem dialog, string text) => Get(id).SaveCloudDraftAsync(dialog, text);
+    public Task<string> LoadCloudDraftAsync(Guid id, DialogItem dialog) => Get(id).LoadCloudDraftAsync(dialog);
+    public Task<IReadOnlyList<DialogFolderItem>> LoadDialogFoldersAsync(Guid id) => Get(id).LoadDialogFoldersAsync();
+    public Task CreateDialogFolderAsync(Guid id, string title, IReadOnlyCollection<DialogItem> dialogs) =>
+        Get(id).CreateDialogFolderAsync(title, dialogs);
+    public IReadOnlyList<AutomationRule> GetAutomationRules(Guid id) => Get(id).GetAutomationRules();
+    public void UpsertAutomationRule(Guid id, AutomationRule rule) => Get(id).UpsertAutomationRule(rule);
+    public void DeleteAutomationRule(Guid id, Guid ruleId) => Get(id).DeleteAutomationRule(ruleId);
+    public IReadOnlyList<AiAutoReplyRule> GetAiAutoReplyRules(Guid id) => Get(id).GetAiAutoReplyRules();
+    public void UpsertAiAutoReplyRule(Guid id, AiAutoReplyRule rule) => Get(id).UpsertAiAutoReplyRule(rule);
+    public void DeleteAiAutoReplyRule(Guid id, Guid ruleId) => Get(id).DeleteAiAutoReplyRule(ruleId);
     public IReadOnlyList<ScheduledMessage> GetSchedules(Guid id) => Get(id).GetSchedules();
     public Task UpsertScheduleAsync(Guid id, ScheduledMessage schedule) => Get(id).UpsertScheduleAsync(schedule);
     public Task DeleteScheduleAsync(Guid id, Guid scheduleId) => Get(id).DeleteScheduleAsync(scheduleId);
@@ -120,10 +149,16 @@ public sealed class AccountRuntimeManager : IAsyncDisposable
         Get(id).SummarizeWithAiAsync(dialog, cancellationToken);
     public Task<AiTextResult> DraftAiReplyAsync(Guid id, DialogItem dialog, int messageId, string instruction, CancellationToken cancellationToken = default) =>
         Get(id).DraftAiReplyAsync(dialog, messageId, instruction, cancellationToken);
+    public Task<AiTextResult> AskAiAsync(Guid id, DialogItem dialog, string question, string previousConversation, CancellationToken cancellationToken = default) =>
+        Get(id).AskAiAsync(dialog, question, previousConversation, cancellationToken);
     public Task<AiTextResult> TestAiAssistantAsync(AiAssistantSettings settings, CancellationToken cancellationToken = default) =>
         new OpenAiCompatibleAssistantService().TestAsync(settings, cancellationToken);
     public Task<IReadOnlyList<MentionRecord>> QueryMentionsAsync(Guid id, MentionQuery query) =>
         Get(id).QueryMentionsAsync(query);
+    public MentionAlertSettings GetMentionAlerts(Guid id) => Get(id).GetMentionAlerts();
+    public void SaveMentionAlerts(Guid id, MentionAlertSettings settings) => Get(id).SaveMentionAlerts(settings);
+    public Task TestMentionAlertAsync(Guid id) => Get(id).TestMentionAlertAsync();
+    public Task TestExceptionAlertAsync(Guid id) => Get(id).TestExceptionAlertAsync();
     public Task<IReadOnlyList<OutgoingMessageRecord>> QueryOutboxAsync(Guid id, int limit = 200) =>
         Get(id).QueryOutboxAsync(limit);
     public Task RetryOutboxAsync(Guid id, long recordId) => Get(id).RetryOutboxAsync(recordId);
@@ -254,6 +289,36 @@ internal sealed class AccountRuntime : IAsyncDisposable
         _exceptionMonitor?.ActivateAccount(profile.UserId, profile.ExceptionAlerts);
     }
 
+    public MentionAlertSettings GetMentionAlerts()
+    {
+        var profile = _profile ?? throw new InvalidOperationException("请先完成 Telegram 登录后再配置 @我的消息通知");
+        return CloneMentionAlerts(profile.MentionAlerts);
+    }
+
+    public void SaveMentionAlerts(MentionAlertSettings settings)
+    {
+        var profile = _profile ?? throw new InvalidOperationException("请先完成 Telegram 登录后再配置 @我的消息通知");
+        if (settings.NotificationsEnabled && settings.TargetPeerId is null)
+            throw new ArgumentException("启用通知时必须选择机器人或私聊目标");
+        profile.MentionAlerts = CloneMentionAlerts(settings);
+        _store.SaveAccount(profile);
+        _mentionMonitor?.ActivateAccount(profile.UserId, profile.MentionAlerts);
+    }
+
+    public Task TestMentionAlertAsync()
+    {
+        EnsureOnline();
+        return _mentionMonitor?.SendTestNotificationAsync() ??
+               throw new InvalidOperationException("账户 @消息监控服务尚未启动");
+    }
+
+    public Task TestExceptionAlertAsync()
+    {
+        EnsureOnline();
+        return _exceptionMonitor?.SendTestNotificationAsync() ??
+               throw new InvalidOperationException("账户异常监控服务尚未启动");
+    }
+
     public bool GetAccountAiEnabled()
     {
         if (_profile is not null) return _profile.AiEnabled;
@@ -354,6 +419,14 @@ internal sealed class AccountRuntime : IAsyncDisposable
         TelegramPeerKind = settings.TelegramPeerKind,
         TelegramPeerTitle = settings.TelegramPeerTitle,
         EmailRecipient = settings.EmailRecipient
+    };
+
+    private static MentionAlertSettings CloneMentionAlerts(MentionAlertSettings settings) => new()
+    {
+        NotificationsEnabled = settings.NotificationsEnabled,
+        TargetPeerId = settings.TargetPeerId,
+        TargetPeerKind = settings.TargetPeerKind,
+        TargetPeerTitle = settings.TargetPeerTitle
     };
 
 
@@ -683,6 +756,19 @@ internal sealed class AccountRuntime : IAsyncDisposable
         return await service.DraftReplyAsync(settings, dialog, target, history, instruction ?? "", cancellationToken);
     }
 
+    public async Task<AiTextResult> AskAiAsync(
+        DialogItem dialog, string question, string previousConversation, CancellationToken cancellationToken)
+    {
+        EnsureOnline();
+        if (!GetAccountAiEnabled()) throw new InvalidOperationException("当前账号未启用 AI 功能");
+        if (string.IsNullOrWhiteSpace(question)) throw new ArgumentException("请输入要询问当前会话的问题");
+        var settings = _store.Load().AiAssistant;
+        var service = _aiAssistant ?? throw new InvalidOperationException("AI 助手服务尚未启动");
+        var history = await LoadHistoryAsync(dialog, Math.Clamp(settings.ContextMessageLimit, 5, 100));
+        return await service.AskAboutConversationAsync(
+            settings, dialog, history, question.Trim(), previousConversation ?? "", cancellationToken);
+    }
+
     public Task SendAsync(SendChatMessageRequest request)
     {
         EnsureOnline();
@@ -727,6 +813,90 @@ internal sealed class AccountRuntime : IAsyncDisposable
         return _telegram!.SendReactionAsync(dialog, messageId, emoji.Trim());
     }
 
+    public Task<string> DownloadMediaAsync(DialogItem dialog, int messageId)
+    {
+        EnsureOnline();
+        if (messageId <= 0) throw new ArgumentException("消息 ID 无效");
+        return _telegram!.DownloadMediaAsync(dialog, messageId);
+    }
+
+    public Task<string?> DownloadMediaThumbnailAsync(DialogItem dialog, int messageId)
+    {
+        EnsureOnline();
+        if (messageId <= 0) throw new ArgumentException("消息 ID 无效");
+        return _telegram!.DownloadMediaThumbnailAsync(dialog, messageId);
+    }
+
+    public Task<IReadOnlyList<MessageSearchResult>> SearchMessagesAsync(string query, DialogItem? dialog, int limit)
+    {
+        EnsureOnline();
+        if (string.IsNullOrWhiteSpace(query)) throw new ArgumentException("请输入搜索关键词");
+        return _telegram!.SearchMessagesAsync(query.Trim(), dialog, Math.Clamp(limit, 1, 500));
+    }
+
+    public Task<IReadOnlyList<ForumTopicItem>> LoadForumTopicsAsync(DialogItem dialog)
+    {
+        EnsureOnline();
+        return _telegram!.LoadForumTopicsAsync(dialog);
+    }
+
+    public Task<ServerScheduledMessage> ScheduleServerMessageAsync(DialogItem dialog, string text, DateTime sendAt)
+    {
+        EnsureOnline();
+        if (string.IsNullOrWhiteSpace(text)) throw new ArgumentException("定时消息内容不能为空");
+        return _telegram!.ScheduleServerMessageAsync(dialog, text.Trim(), sendAt);
+    }
+
+    public Task<IReadOnlyList<ServerScheduledMessage>> LoadServerScheduledMessagesAsync(DialogItem dialog)
+    {
+        EnsureOnline();
+        return _telegram!.LoadServerScheduledMessagesAsync(dialog);
+    }
+
+    public Task DeleteServerScheduledMessagesAsync(DialogItem dialog, IReadOnlyCollection<int> messageIds)
+    {
+        EnsureOnline();
+        return _telegram!.DeleteServerScheduledMessagesAsync(dialog, messageIds);
+    }
+
+    public Task ForwardMessagesAsync(DialogItem source, IReadOnlyCollection<int> messageIds, DialogItem target)
+    {
+        EnsureOnline();
+        if (messageIds.Count == 0) throw new ArgumentException("请选择要转发的消息");
+        return _telegram!.ForwardMessagesAsync(source, messageIds, target);
+    }
+
+    public string GetMessageLink(DialogItem dialog, int messageId)
+    {
+        EnsureOnline();
+        if (messageId <= 0) throw new ArgumentException("消息 ID 无效");
+        return _telegram!.GetMessageLink(dialog, messageId);
+    }
+
+    public Task SaveCloudDraftAsync(DialogItem dialog, string text)
+    {
+        EnsureOnline();
+        return _telegram!.SaveCloudDraftAsync(dialog, text ?? "");
+    }
+
+    public Task<string> LoadCloudDraftAsync(DialogItem dialog)
+    {
+        EnsureOnline();
+        return _telegram!.LoadCloudDraftAsync(dialog);
+    }
+
+    public Task<IReadOnlyList<DialogFolderItem>> LoadDialogFoldersAsync()
+    {
+        EnsureOnline();
+        return _telegram!.LoadDialogFoldersAsync();
+    }
+
+    public Task CreateDialogFolderAsync(string title, IReadOnlyCollection<DialogItem> dialogs)
+    {
+        EnsureOnline();
+        return _telegram!.CreateDialogFolderAsync(title, dialogs);
+    }
+
     private static DialogItem ToDialog(SendChatMessageRequest request) =>
         new(request.DialogName, request.DialogId, request.DialogKind, request.DialogKind != "User");
 
@@ -736,7 +906,93 @@ internal sealed class AccountRuntime : IAsyncDisposable
         if (string.IsNullOrWhiteSpace(message)) throw new ArgumentException("消息不能为空");
     }
 
-    public IReadOnlyList<ScheduledMessage> GetSchedules() => _profile?.Schedules.ToArray() ?? [];
+    public IReadOnlyList<AutomationRule> GetAutomationRules() =>
+        _profile?.AutomationRules.ToArray() ?? [];
+
+    public void UpsertAutomationRule(AutomationRule rule)
+    {
+        EnsureOnline();
+        var profile = _profile ?? throw new InvalidOperationException("账户自动化规则尚未加载");
+        if (string.IsNullOrWhiteSpace(rule.Name)) throw new ArgumentException("规则名称不能为空");
+        if (rule.Trigger is not AutomationTrigger.Mention and not AutomationTrigger.Chat &&
+            string.IsNullOrWhiteSpace(rule.Pattern))
+            throw new ArgumentException("当前触发条件必须填写匹配内容");
+        if (rule.Trigger == AutomationTrigger.RegularExpression)
+            _ = new Regex(rule.Pattern, RegexOptions.IgnoreCase, TimeSpan.FromSeconds(1));
+        if (rule.Trigger == AutomationTrigger.Chat && rule.ChatId is null)
+            throw new ArgumentException("指定会话触发条件必须选择会话");
+        if (rule.Action == AutomationAction.Telegram && rule.TargetPeerId is null)
+            throw new ArgumentException("发送到 Telegram 必须选择目标");
+        if (rule.Action == AutomationAction.Email && string.IsNullOrWhiteSpace(rule.EmailRecipient))
+            throw new ArgumentException("发送邮件必须填写收件地址");
+        rule.Name = rule.Name.Trim();
+        rule.Pattern = rule.Pattern?.Trim() ?? "";
+        rule.EmailRecipient = rule.EmailRecipient?.Trim() ?? "";
+        rule.MessageTemplate = string.IsNullOrWhiteSpace(rule.MessageTemplate)
+            ? "规则 {规则} 命中：[{群聊}] {发送人}: {内容}"
+            : rule.MessageTemplate.Trim();
+        var index = profile.AutomationRules.FindIndex(x => x.Id == rule.Id);
+        if (index < 0) profile.AutomationRules.Add(rule); else profile.AutomationRules[index] = rule;
+        _store.SaveAccount(profile);
+        _telegram!.ConfigureAutomationRules(profile.AutomationRules);
+    }
+
+    public void DeleteAutomationRule(Guid ruleId)
+    {
+        EnsureOnline();
+        var profile = _profile ?? throw new InvalidOperationException("账户自动化规则尚未加载");
+        profile.AutomationRules.RemoveAll(x => x.Id == ruleId);
+        _store.SaveAccount(profile);
+        _telegram!.ConfigureAutomationRules(profile.AutomationRules);
+    }
+
+    public IReadOnlyList<AiAutoReplyRule> GetAiAutoReplyRules() =>
+        _profile?.AiAutoReplyRules.ToArray() ?? [];
+
+    public void UpsertAiAutoReplyRule(AiAutoReplyRule rule)
+    {
+        EnsureOnline();
+        var profile = _profile ?? throw new InvalidOperationException("账户 AI 自动回复规则尚未加载");
+        if (rule.ChatId == 0 || !string.Equals(rule.ChatKind, "Channel", StringComparison.OrdinalIgnoreCase) &&
+            !string.Equals(rule.ChatKind, "Chat", StringComparison.OrdinalIgnoreCase))
+            throw new ArgumentException("AI 自动回复必须选择群聊或频道");
+        if (rule.Targets.Count == 0) throw new ArgumentException("请至少选择一个指定成员");
+        rule.Targets = rule.Targets.Where(x => x.UserId != 0).GroupBy(x => x.UserId).Select(x => x.First()).ToList();
+        rule.CooldownSeconds = Math.Clamp(rule.CooldownSeconds, 10, 86400);
+        rule.DailyLimit = Math.Clamp(rule.DailyLimit, 0, 1000);
+        rule.Instruction = string.IsNullOrWhiteSpace(rule.Instruction)
+            ? "用简洁、友好的语气回答对方的问题；不确定时坦诚说明。"
+            : rule.Instruction.Trim();
+        var index = profile.AiAutoReplyRules.FindIndex(x => x.Id == rule.Id);
+        if (index >= 0)
+        {
+            var existing = profile.AiAutoReplyRules[index];
+            rule.UsageDate = existing.UsageDate;
+            rule.UsageCount = existing.UsageCount;
+            rule.LastSentAt = existing.LastSentAt;
+            rule.LastStatus = existing.LastStatus;
+            profile.AiAutoReplyRules[index] = rule;
+        }
+        else profile.AiAutoReplyRules.Add(rule);
+        _store.SaveAccount(profile);
+    }
+
+    public void DeleteAiAutoReplyRule(Guid ruleId)
+    {
+        EnsureOnline();
+        var profile = _profile ?? throw new InvalidOperationException("账户 AI 自动回复规则尚未加载");
+        profile.AiAutoReplyRules.RemoveAll(x => x.Id == ruleId);
+        _store.SaveAccount(profile);
+    }
+
+    public IReadOnlyList<ScheduledMessage> GetSchedules()
+    {
+        if (_profile is not null) return _profile.Schedules.ToArray();
+        return Definition.TelegramUserId != 0 &&
+               _store.Load().Accounts.TryGetValue(Definition.TelegramUserId, out var profile)
+            ? profile.Schedules.ToArray()
+            : [];
+    }
 
     public async Task UpsertScheduleAsync(ScheduledMessage schedule)
     {
@@ -744,6 +1000,11 @@ internal sealed class AccountRuntime : IAsyncDisposable
         if (_profile is null || _scheduler is null) throw new InvalidOperationException("账户任务尚未加载");
         if (schedule.ChatId == 0 || string.IsNullOrWhiteSpace(schedule.Message))
             throw new ArgumentException("群聊和发送内容不能为空");
+        if (schedule.Time < TimeSpan.Zero || schedule.Time >= TimeSpan.FromDays(1))
+            throw new ArgumentException("执行时间必须在 00:00 至 23:59 之间");
+        if (schedule.Period == SchedulePeriod.Weekly && schedule.WeekDays.Count == 0)
+            throw new ArgumentException("每周任务至少需要选择一天");
+        schedule.WeekDays = schedule.WeekDays.Distinct().OrderBy(x => x).ToList();
         var index = _profile.Schedules.FindIndex(x => x.Id == schedule.Id);
         if (index < 0) _profile.Schedules.Add(schedule); else _profile.Schedules[index] = schedule;
         _store.SaveAccount(_profile);

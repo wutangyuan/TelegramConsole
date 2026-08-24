@@ -8,8 +8,19 @@ using TelegramConsole.Core;
 
 namespace TelegramConsole.Infrastructure;
 
-public sealed partial class Log4NetAppLogger : IAppLogger
+public sealed class Log4NetAppLogger : IAppLogger
 {
+    private static readonly Regex ApiHashPattern = new(
+        "(?i)(?<![a-f0-9])[a-f0-9]{32}(?![a-f0-9])", RegexOptions.Compiled);
+    private static readonly Regex LongHexPattern = new(
+        "(?i)(?<![a-f0-9])[a-f0-9]{40,}(?![a-f0-9])", RegexOptions.Compiled);
+    private static readonly Regex PhonePattern = new(
+        "(?<!\\d)\\+?\\d{10,15}(?!\\d)", RegexOptions.Compiled);
+    private static readonly Regex ProxySecretPattern = new(
+        "(?i)(secret=)[^&\\s]+", RegexOptions.Compiled);
+    private static readonly Regex PasswordPattern = new(
+        "(?i)(password|验证码|verification_code)(\\s*[:=]\\s*)[^\\s,;]+", RegexOptions.Compiled);
+
     private readonly ILoggerRepository _repository;
     private readonly ILog _log;
     private bool _disposed;
@@ -98,28 +109,13 @@ public sealed partial class Log4NetAppLogger : IAppLogger
 
     private static string Sanitize(string value)
     {
-        value = ApiHashRegex().Replace(value, "[REDACTED_API_HASH]");
-        value = LongHexRegex().Replace(value, "[REDACTED_KEY]");
-        value = PhoneRegex().Replace(value, "[REDACTED_NUMBER]");
-        value = ProxySecretRegex().Replace(value, "$1[REDACTED]");
-        value = PasswordRegex().Replace(value, "$1[REDACTED]");
+        value = ApiHashPattern.Replace(value, "[REDACTED_API_HASH]");
+        value = LongHexPattern.Replace(value, "[REDACTED_KEY]");
+        value = PhonePattern.Replace(value, "[REDACTED_NUMBER]");
+        value = ProxySecretPattern.Replace(value, "$1[REDACTED]");
+        value = PasswordPattern.Replace(value, "$1[REDACTED]");
         return value;
     }
-
-    [GeneratedRegex("(?i)(?<![a-f0-9])[a-f0-9]{32}(?![a-f0-9])")]
-    private static partial Regex ApiHashRegex();
-
-    [GeneratedRegex("(?i)(?<![a-f0-9])[a-f0-9]{40,}(?![a-f0-9])")]
-    private static partial Regex LongHexRegex();
-
-    [GeneratedRegex("(?<!\\d)\\+?\\d{10,15}(?!\\d)")]
-    private static partial Regex PhoneRegex();
-
-    [GeneratedRegex("(?i)(secret=)[^&\\s]+")]
-    private static partial Regex ProxySecretRegex();
-
-    [GeneratedRegex("(?i)(password|验证码|verification_code)(\\s*[:=]\\s*)[^\\s,;]+")]
-    private static partial Regex PasswordRegex();
 
     public void Dispose()
     {

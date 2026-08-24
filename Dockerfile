@@ -1,11 +1,13 @@
 FROM mcr.microsoft.com/dotnet/sdk:8.0 AS build
 WORKDIR /src
 COPY TelegramConsole.Core/TelegramConsole.Core.csproj TelegramConsole.Core/
+COPY TelegramConsole.AI/TelegramConsole.AI.csproj TelegramConsole.AI/
 COPY TelegramConsole.Infrastructure/TelegramConsole.Infrastructure.csproj TelegramConsole.Infrastructure/
 COPY TelegramConsole.Runtime/TelegramConsole.Runtime.csproj TelegramConsole.Runtime/
 COPY TelegramConsole.Web/TelegramConsole.Web.csproj TelegramConsole.Web/
 RUN dotnet restore TelegramConsole.Web/TelegramConsole.Web.csproj
 COPY TelegramConsole.Core/ TelegramConsole.Core/
+COPY TelegramConsole.AI/ TelegramConsole.AI/
 COPY TelegramConsole.Infrastructure/ TelegramConsole.Infrastructure/
 COPY TelegramConsole.Runtime/ TelegramConsole.Runtime/
 COPY TelegramConsole.Web/ TelegramConsole.Web/

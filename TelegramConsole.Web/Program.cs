@@ -6,6 +6,7 @@ using System.Text;
 using System.Text.Json.Serialization;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authentication.Cookies;
+using Microsoft.AspNetCore.Mvc;
 using TelegramConsole.Core;
 using TelegramConsole.Infrastructure;
 using TelegramConsole.Runtime;
@@ -287,6 +288,20 @@ api.MapPost("/accounts/{id:guid}/ai/summary", async (Guid id, AiDialogInput requ
     Results.Ok(await manager.SummarizeWithAiAsync(id, request.ToDialog(), ct)));
 api.MapPost("/accounts/{id:guid}/ai/reply-draft", async (Guid id, AiReplyDraftInput request, AccountRuntimeManager manager, CancellationToken ct) =>
     Results.Ok(await manager.DraftAiReplyAsync(id, request.ToDialog(), request.MessageId, request.Instruction ?? "", ct)));
+api.MapPost("/accounts/{id:guid}/ai/ask", async (Guid id, AiQuestionInput request, AccountRuntimeManager manager, CancellationToken ct) =>
+    Results.Ok(await manager.AskAiAsync(id, request.ToDialog(), request.Question, request.PreviousConversation ?? "", ct)));
+api.MapGet("/accounts/{id:guid}/ai-auto-reply-rules", (Guid id, AccountRuntimeManager manager) =>
+    Results.Ok(manager.GetAiAutoReplyRules(id)));
+api.MapPost("/accounts/{id:guid}/ai-auto-reply-rules", (Guid id, AiAutoReplyRule request, AccountRuntimeManager manager) =>
+{
+    manager.UpsertAiAutoReplyRule(id, request);
+    return Results.Ok(request);
+});
+api.MapDelete("/accounts/{id:guid}/ai-auto-reply-rules/{ruleId:guid}", (Guid id, Guid ruleId, AccountRuntimeManager manager) =>
+{
+    manager.DeleteAiAutoReplyRule(id, ruleId);
+    return Results.NoContent();
+});
 api.MapGet("/accounts/{id:guid}/messages", (Guid id, int? limit, AccountRuntimeManager manager) =>
     manager.GetRecentMessages(id, limit ?? 300));
 api.MapPost("/accounts/{id:guid}/messages", async (Guid id, SendChatMessageRequest request, AccountRuntimeManager manager) =>
@@ -326,10 +341,92 @@ api.MapPost("/accounts/{id:guid}/messages/{messageId:int}/reaction", async (
         request.Emoji);
     return Results.Accepted();
 });
+api.MapGet("/accounts/{id:guid}/message-search", async (
+    Guid id, string query, long? dialogId, string? dialogKind, string? dialogName, bool? isGroup, int? limit,
+    AccountRuntimeManager manager) =>
+{
+    DialogItem? dialog = dialogId is long value
+        ? new DialogItem(dialogName ?? "", value, dialogKind ?? "User", isGroup ?? dialogKind != "User")
+        : null;
+    return Results.Ok(await manager.SearchMessagesAsync(id, query, dialog, limit ?? 100));
+});
+api.MapGet("/accounts/{id:guid}/forum-topics", async (
+    Guid id, long dialogId, string dialogKind, string dialogName, AccountRuntimeManager manager) =>
+    Results.Ok(await manager.LoadForumTopicsAsync(id, new DialogItem(dialogName, dialogId, dialogKind, true))));
+api.MapPost("/accounts/{id:guid}/messages/forward", async (
+    Guid id, ForwardMessagesInput request, AccountRuntimeManager manager) =>
+{
+    await manager.ForwardMessagesAsync(id, request.Source.ToDialog(), request.MessageIds, request.Target.ToDialog());
+    return Results.Accepted();
+});
+api.MapGet("/accounts/{id:guid}/messages/{messageId:int}/link", (
+    Guid id, int messageId, long dialogId, string dialogKind, string dialogName, AccountRuntimeManager manager) =>
+    Results.Ok(new { link = manager.GetMessageLink(id, new DialogItem(dialogName, dialogId, dialogKind, dialogKind != "User"), messageId) }));
+api.MapGet("/accounts/{id:guid}/messages/{messageId:int}/media", async (
+    Guid id, int messageId, long dialogId, string dialogKind, string dialogName, AccountRuntimeManager manager) =>
+{
+    var path = await manager.DownloadMediaAsync(
+        id, new DialogItem(dialogName, dialogId, dialogKind, dialogKind != "User"), messageId);
+    return Results.File(path, fileDownloadName: Path.GetFileName(path), enableRangeProcessing: true);
+});
+api.MapGet("/accounts/{id:guid}/messages/{messageId:int}/thumbnail", async (
+    Guid id, int messageId, long dialogId, string dialogKind, string dialogName, AccountRuntimeManager manager) =>
+{
+    var path = await manager.DownloadMediaThumbnailAsync(
+        id, new DialogItem(dialogName, dialogId, dialogKind, dialogKind != "User"), messageId);
+    return path is null ? Results.NotFound() : Results.File(path, enableRangeProcessing: true);
+});
+api.MapGet("/accounts/{id:guid}/server-schedules", async (
+    Guid id, long dialogId, string dialogKind, string dialogName, AccountRuntimeManager manager) =>
+    Results.Ok(await manager.LoadServerScheduledMessagesAsync(id, new DialogItem(dialogName, dialogId, dialogKind, dialogKind != "User"))));
+api.MapPost("/accounts/{id:guid}/server-schedules", async (
+    Guid id, ServerScheduleInput request, AccountRuntimeManager manager) =>
+    Results.Ok(await manager.ScheduleServerMessageAsync(id, request.Dialog.ToDialog(), request.Text, request.SendAt.LocalDateTime)));
+api.MapDelete("/accounts/{id:guid}/server-schedules", async (
+    Guid id, [FromBody] DeleteServerSchedulesInput request, AccountRuntimeManager manager) =>
+{
+    await manager.DeleteServerScheduledMessagesAsync(id, request.Dialog.ToDialog(), request.MessageIds);
+    return Results.NoContent();
+});
+api.MapGet("/accounts/{id:guid}/cloud-draft", async (
+    Guid id, long dialogId, string dialogKind, string dialogName, AccountRuntimeManager manager) =>
+    Results.Ok(new { text = await manager.LoadCloudDraftAsync(id, new DialogItem(dialogName, dialogId, dialogKind, dialogKind != "User")) }));
+api.MapPut("/accounts/{id:guid}/cloud-draft", async (Guid id, CloudDraftInput request, AccountRuntimeManager manager) =>
+{
+    await manager.SaveCloudDraftAsync(id, request.Dialog.ToDialog(), request.Text ?? "");
+    return Results.NoContent();
+});
+api.MapGet("/accounts/{id:guid}/dialog-folders", async (Guid id, AccountRuntimeManager manager) =>
+    Results.Ok(await manager.LoadDialogFoldersAsync(id)));
+api.MapPost("/accounts/{id:guid}/dialog-folders", async (Guid id, CreateDialogFolderInput request, AccountRuntimeManager manager) =>
+{
+    await manager.CreateDialogFolderAsync(id, request.Title, request.Dialogs.Select(x => x.ToDialog()).ToArray());
+    return Results.Accepted();
+});
+api.MapGet("/accounts/{id:guid}/automation-rules", (Guid id, AccountRuntimeManager manager) =>
+    Results.Ok(manager.GetAutomationRules(id)));
+api.MapPost("/accounts/{id:guid}/automation-rules", (Guid id, AutomationRule request, AccountRuntimeManager manager) =>
+{
+    manager.UpsertAutomationRule(id, request);
+    return Results.Ok(request);
+});
+api.MapDelete("/accounts/{id:guid}/automation-rules/{ruleId:guid}", (Guid id, Guid ruleId, AccountRuntimeManager manager) =>
+{
+    manager.DeleteAutomationRule(id, ruleId);
+    return Results.NoContent();
+});
 api.MapGet("/accounts/{id:guid}/schedules", (Guid id, AccountRuntimeManager manager) => manager.GetSchedules(id));
 api.MapPost("/accounts/{id:guid}/schedules", async (Guid id, ScheduleInput request, AccountRuntimeManager manager) =>
 {
     var schedule = request.ToModel();
+    if (request.Id is Guid scheduleId && manager.GetSchedules(id).FirstOrDefault(x => x.Id == scheduleId) is { } existing)
+    {
+        var executionChanged = existing.ChatId != schedule.ChatId || existing.ChatKind != schedule.ChatKind ||
+                               existing.Time != schedule.Time || existing.Period != schedule.Period ||
+                               !existing.WeekDays.OrderBy(x => x).SequenceEqual(schedule.WeekDays.OrderBy(x => x)) ||
+                               !string.Equals(existing.Message, schedule.Message, StringComparison.Ordinal);
+        schedule.LastSentDate = executionChanged ? null : existing.LastSentDate;
+    }
     await manager.UpsertScheduleAsync(id, schedule);
     return Results.Ok(schedule);
 });
@@ -348,6 +445,14 @@ api.MapGet("/accounts/{id:guid}/interval-rules", (Guid id, AccountRuntimeManager
 api.MapPost("/accounts/{id:guid}/interval-rules", async (Guid id, IntervalChatRuleInput request, AccountRuntimeManager manager) =>
 {
     var rule = request.ToModel();
+    if (request.Id is Guid ruleId && manager.GetIntervalChatRules(id).FirstOrDefault(x => x.Id == ruleId) is { } existing)
+    {
+        rule.WindowStartedAt = existing.WindowStartedAt;
+        rule.LastCheckedAt = existing.LastCheckedAt;
+        rule.LastSentAt = existing.LastSentAt;
+        rule.LastObservedMessageCount = existing.LastObservedMessageCount;
+        rule.LastStatus = existing.LastStatus;
+    }
     await manager.UpsertIntervalChatRuleAsync(id, rule);
     return Results.Ok(rule);
 });
@@ -400,9 +505,26 @@ api.MapPut("/accounts/{id:guid}/exception-alerts", (Guid id, ExceptionAlertsInpu
     manager.SaveExceptionAlerts(id, request.ToModel());
     return Results.NoContent();
 });
+api.MapPost("/accounts/{id:guid}/exception-alerts/test", async (Guid id, AccountRuntimeManager manager) =>
+{
+    await manager.TestExceptionAlertAsync(id);
+    return Results.Ok(new { message = "测试异常通知已发送" });
+});
 api.MapGet("/accounts/{id:guid}/mentions", async (
     Guid id, string? keyword, int? limit, AccountRuntimeManager manager) =>
     Results.Ok(await manager.QueryMentionsAsync(id, new MentionQuery(keyword ?? "", limit ?? 300))));
+api.MapGet("/accounts/{id:guid}/mention-alerts", (Guid id, AccountRuntimeManager manager) =>
+    Results.Ok(manager.GetMentionAlerts(id)));
+api.MapPut("/accounts/{id:guid}/mention-alerts", (Guid id, MentionAlertsInput request, AccountRuntimeManager manager) =>
+{
+    manager.SaveMentionAlerts(id, request.ToModel());
+    return Results.NoContent();
+});
+api.MapPost("/accounts/{id:guid}/mention-alerts/test", async (Guid id, AccountRuntimeManager manager) =>
+{
+    await manager.TestMentionAlertAsync(id);
+    return Results.Ok(new { message = "测试通知已发送" });
+});
 api.MapGet("/accounts/{id:guid}/outbox", async (Guid id, int? limit, AccountRuntimeManager manager) =>
     Results.Ok(await manager.QueryOutboxAsync(id, limit ?? 300)));
 api.MapPost("/accounts/{id:guid}/outbox/{recordId:long}/retry", async (
@@ -482,6 +604,22 @@ internal sealed record AiReplyDraftInput(
 {
     public DialogItem ToDialog() => new(DialogName, DialogId, DialogKind, IsGroup);
 }
+internal sealed record AiQuestionInput(
+    long DialogId, string DialogKind, string DialogName, bool IsGroup,
+    string Question, string? PreviousConversation)
+{
+    public DialogItem ToDialog() => new(DialogName, DialogId, DialogKind, IsGroup);
+}
+internal sealed record DialogInput(long Id, string Kind, string Name, bool IsGroup)
+{
+    public DialogItem ToDialog() => new(Name, Id, Kind, IsGroup);
+}
+internal sealed record ForwardMessagesInput(
+    DialogInput Source, DialogInput Target, IReadOnlyList<int> MessageIds);
+internal sealed record ServerScheduleInput(DialogInput Dialog, string Text, DateTimeOffset SendAt);
+internal sealed record DeleteServerSchedulesInput(DialogInput Dialog, IReadOnlyList<int> MessageIds);
+internal sealed record CloudDraftInput(DialogInput Dialog, string? Text);
+internal sealed record CreateDialogFolderInput(string Title, IReadOnlyList<DialogInput> Dialogs);
 internal sealed record ExceptionAlertsInput(
     bool TelegramNotificationsEnabled,
     bool EmailNotificationsEnabled,
@@ -513,6 +651,21 @@ internal sealed record ExceptionAlertsInput(
 internal sealed record SendReactionInput(
     long DialogId, string DialogKind, string DialogName, string Emoji);
 
+internal sealed record MentionAlertsInput(
+    bool NotificationsEnabled,
+    long? TargetPeerId,
+    string? TargetPeerKind,
+    string? TargetPeerTitle)
+{
+    public MentionAlertSettings ToModel() => new()
+    {
+        NotificationsEnabled = NotificationsEnabled,
+        TargetPeerId = TargetPeerId,
+        TargetPeerKind = TargetPeerKind?.Trim() ?? "",
+        TargetPeerTitle = TargetPeerTitle?.Trim() ?? ""
+    };
+}
+
 internal sealed record ScheduleInput(
     Guid? Id,
     bool Enabled,
@@ -522,7 +675,12 @@ internal sealed record ScheduleInput(
     string Time,
     SchedulePeriod Period,
     IReadOnlyList<DayOfWeek>? WeekDays,
-    string Message)
+    string Message,
+    long? ConfirmationPeerId,
+    string? ConfirmationPeerKind,
+    string? ConfirmationPeerTitle,
+    string? ConfirmationEmail,
+    string? ConfirmationText)
 {
     public ScheduledMessage ToModel()
     {
@@ -537,7 +695,14 @@ internal sealed record ScheduleInput(
             Time = time,
             Period = Period,
             WeekDays = WeekDays?.Distinct().ToList() ?? [],
-            Message = Message
+            Message = Message,
+            ConfirmationPeerId = ConfirmationPeerId,
+            ConfirmationPeerKind = ConfirmationPeerKind?.Trim() ?? "",
+            ConfirmationPeerTitle = ConfirmationPeerTitle?.Trim() ?? "",
+            ConfirmationEmail = ConfirmationEmail?.Trim() ?? "",
+            ConfirmationText = string.IsNullOrWhiteSpace(ConfirmationText)
+                ? "签到完成：{群聊}，时间 {时间}"
+                : ConfirmationText.Trim()
         };
     }
 }

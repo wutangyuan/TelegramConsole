@@ -9,12 +9,14 @@ internal sealed class OutgoingMessageStore
 {
     private static readonly byte[] Entropy = Encoding.UTF8.GetBytes("TelegramConsoleApp.Outbox.v1");
     private readonly string _databasePath;
+    private readonly PortableDataProtection _protection;
 
     public string DatabasePath => _databasePath;
 
     public OutgoingMessageStore(ISettingsStore store)
     {
         _databasePath = Path.Combine(store.DataDirectory, "outbox.db");
+        _protection = new PortableDataProtection(store.DataDirectory);
         Initialize();
     }
 
@@ -106,7 +108,7 @@ internal sealed class OutgoingMessageStore
         return await GetByKeyAsync(connection, accountId, idempotencyKey);
     }
 
-    private static async Task<OutgoingEnvelope?> GetByKeyAsync(
+    private async Task<OutgoingEnvelope?> GetByKeyAsync(
         SqliteConnection connection,
         long accountId,
         string idempotencyKey)
@@ -175,7 +177,7 @@ internal sealed class OutgoingMessageStore
         return await command.ExecuteNonQueryAsync();
     }
 
-    private static OutgoingEnvelope ReadEnvelope(SqliteDataReader reader) => new(
+    private OutgoingEnvelope ReadEnvelope(SqliteDataReader reader) => new(
         reader.GetInt64(reader.GetOrdinal("id")),
         reader.GetInt64(reader.GetOrdinal("account_id")),
         reader.GetString(reader.GetOrdinal("idempotency_key")),
@@ -204,20 +206,20 @@ internal sealed class OutgoingMessageStore
         return normalized.Length <= 120 ? normalized : normalized[..120] + "…";
     }
 
-    private static byte[] Protect(string value)
-    {
-        if (!OperatingSystem.IsWindows())
-            throw new PlatformNotSupportedException("发件箱正文加密需要 Windows DPAPI");
-        return ProtectedData.Protect(
-            Encoding.UTF8.GetBytes(value), Entropy, DataProtectionScope.CurrentUser);
-    }
+    private byte[] Protect(string value) => _protection.Protect(Encoding.UTF8.GetBytes(value));
 
-    private static string Unprotect(byte[] value)
+    private string Unprotect(byte[] value)
     {
-        if (!OperatingSystem.IsWindows())
-            throw new PlatformNotSupportedException("发件箱正文解密需要 Windows DPAPI");
-        return Encoding.UTF8.GetString(
-            ProtectedData.Unprotect(value, Entropy, DataProtectionScope.CurrentUser));
+        try
+        {
+            return Encoding.UTF8.GetString(_protection.Unprotect(value));
+        }
+        catch (CryptographicException) when (OperatingSystem.IsWindows())
+        {
+            // Compatibility for outbox rows written by versions that used Windows-only DPAPI.
+            return Encoding.UTF8.GetString(
+                ProtectedData.Unprotect(value, Entropy, DataProtectionScope.CurrentUser));
+        }
     }
 
     private SqliteConnection OpenConnection()

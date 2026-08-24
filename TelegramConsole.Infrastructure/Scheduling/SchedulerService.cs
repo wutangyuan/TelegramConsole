@@ -141,9 +141,12 @@ public sealed class SchedulerService : ISchedulerService
 
         try
         {
-            await _telegram.SendScheduledAsync(task);
-            task.LastSentDate = today;
-            if (_activeAccount is not null) _store.SaveAccount(_activeAccount);
+            await _telegram.SendScheduledAsync(task, isManual);
+            if (!isManual)
+            {
+                task.LastSentDate = today;
+                if (_activeAccount is not null) _store.SaveAccount(_activeAccount);
+            }
             var executionType = isManual ? " 手动" : isRecovery ? " 补发" : "";
             Report(AppLogLevel.Information, $"Quartz{executionType}任务已发送：{task.ChatTitle}（任务 {task.Id}）");
         }
