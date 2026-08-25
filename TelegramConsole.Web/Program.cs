@@ -171,9 +171,10 @@ api.MapPost("/settings/email/test", async (EmailTestInput request, AccountRuntim
 {
     var recipient = request.Recipient?.Trim() ?? "";
     if (recipient.Length == 0) throw new ArgumentException("请输入测试收件邮箱");
+    recipient = EmailNotificationService.NormalizeRecipients(recipient);
     await EmailNotificationService.SendAsync(
         manager.GetEmailSettings(), recipient, "TelegramConsole 邮件测试", $"TelegramConsole SMTP 配置测试成功。\n时间：{DateTimeOffset.Now:yyyy-MM-dd HH:mm:ss zzz}");
-    return Results.Ok(new { message = $"测试邮件已发送到 {recipient}" });
+    return Results.Ok(new { message = $"测试邮件已发送到 {EmailNotificationService.ParseRecipients(recipient).Count} 个邮箱" });
 });
 api.MapPost("/system/proxy-test", async (ProxyTestInput request, CancellationToken cancellationToken) =>
 {
@@ -415,17 +416,45 @@ api.MapDelete("/accounts/{id:guid}/automation-rules/{ruleId:guid}", (Guid id, Gu
     manager.DeleteAutomationRule(id, ruleId);
     return Results.NoContent();
 });
+api.MapGet("/accounts/{id:guid}/conversation-archive/rules", (Guid id, AccountRuntimeManager manager) =>
+    Results.Ok(manager.GetConversationArchiveRules(id)));
+api.MapPost("/accounts/{id:guid}/conversation-archive/rules", async (
+    Guid id, ConversationArchiveRuleInput request, AccountRuntimeManager manager) =>
+{
+    var rule = request.ToModel();
+    await manager.UpsertConversationArchiveRuleAsync(id, rule, request.BackfillLimit);
+    return Results.Ok(rule);
+});
+api.MapDelete("/accounts/{id:guid}/conversation-archive/rules/{ruleId:guid}", (
+    Guid id, Guid ruleId, AccountRuntimeManager manager) =>
+{
+    manager.DeleteConversationArchiveRule(id, ruleId);
+    return Results.NoContent();
+});
+api.MapGet("/accounts/{id:guid}/conversation-archive/records", async (
+    Guid id, Guid? ruleId, DateTimeOffset? from, DateTimeOffset? to, string? keyword, int? limit,
+    AccountRuntimeManager manager) =>
+    Results.Ok(await manager.QueryConversationArchiveAsync(id,
+        new ConversationArchiveQuery(ruleId, from, to, keyword ?? "", limit ?? 300))));
 api.MapGet("/accounts/{id:guid}/schedules", (Guid id, AccountRuntimeManager manager) => manager.GetSchedules(id));
 api.MapPost("/accounts/{id:guid}/schedules", async (Guid id, ScheduleInput request, AccountRuntimeManager manager) =>
 {
     var schedule = request.ToModel();
     if (request.Id is Guid scheduleId && manager.GetSchedules(id).FirstOrDefault(x => x.Id == scheduleId) is { } existing)
     {
-        var executionChanged = existing.ChatId != schedule.ChatId || existing.ChatKind != schedule.ChatKind ||
+        var executionChanged = !SameTargets(existing.TelegramTargets, existing.ChatId, existing.ChatKind, existing.ChatTitle,
+                                   schedule.TelegramTargets, schedule.ChatId, schedule.ChatKind, schedule.ChatTitle) ||
+                               existing.TaskType != schedule.TaskType ||
                                existing.Time != schedule.Time || existing.Period != schedule.Period ||
                                !existing.WeekDays.OrderBy(x => x).SequenceEqual(schedule.WeekDays.OrderBy(x => x)) ||
-                               !string.Equals(existing.Message, schedule.Message, StringComparison.Ordinal);
+                               !string.Equals(existing.Message, schedule.Message, StringComparison.Ordinal) ||
+                               !string.Equals(existing.DeliveryEmail, schedule.DeliveryEmail, StringComparison.OrdinalIgnoreCase) ||
+                               existing.TopCount != schedule.TopCount ||
+                               existing.ResearchWatchCount != schedule.ResearchWatchCount;
         schedule.LastSentDate = executionChanged ? null : existing.LastSentDate;
+        schedule.LastRunAt = existing.LastRunAt;
+        schedule.LastRunStatus = existing.LastRunStatus;
+        schedule.LastRunDetail = existing.LastRunDetail;
     }
     await manager.UpsertScheduleAsync(id, schedule);
     return Results.Ok(schedule);
@@ -438,7 +467,7 @@ api.MapDelete("/accounts/{id:guid}/schedules/{scheduleId:guid}", async (Guid id,
 api.MapPost("/accounts/{id:guid}/schedules/{scheduleId:guid}/execute", async (Guid id, Guid scheduleId, AccountRuntimeManager manager) =>
 {
     await manager.ExecuteScheduleAsync(id, scheduleId);
-    return Results.Accepted();
+    return Results.Ok(manager.GetSchedules(id).First(x => x.Id == scheduleId));
 });
 api.MapGet("/accounts/{id:guid}/interval-rules", (Guid id, AccountRuntimeManager manager) =>
     manager.GetIntervalChatRules(id));
@@ -568,6 +597,18 @@ static string NormalizeLanguagePreference(string? language) =>
         _ => ""
     };
 
+static bool SameTargets(
+    IEnumerable<TelegramDeliveryTarget>? first, long? firstLegacyId, string? firstLegacyKind, string? firstLegacyTitle,
+    IEnumerable<TelegramDeliveryTarget>? second, long? secondLegacyId, string? secondLegacyKind, string? secondLegacyTitle)
+{
+    static string[] Keys(IEnumerable<TelegramDeliveryTarget> values) => values
+        .Select(x => $"{x.Kind.ToUpperInvariant()}:{x.Id}")
+        .OrderBy(x => x, StringComparer.Ordinal)
+        .ToArray();
+    return Keys(TelegramDeliveryTargets.Normalize(first, firstLegacyId, firstLegacyKind, firstLegacyTitle))
+        .SequenceEqual(Keys(TelegramDeliveryTargets.Normalize(second, secondLegacyId, secondLegacyKind, secondLegacyTitle)));
+}
+
 static async Task WriteProblem(HttpContext context, int status, string detail)
 {
     if (context.Response.HasStarted) return;
@@ -620,6 +661,38 @@ internal sealed record ServerScheduleInput(DialogInput Dialog, string Text, Date
 internal sealed record DeleteServerSchedulesInput(DialogInput Dialog, IReadOnlyList<int> MessageIds);
 internal sealed record CloudDraftInput(DialogInput Dialog, string? Text);
 internal sealed record CreateDialogFolderInput(string Title, IReadOnlyList<DialogInput> Dialogs);
+internal sealed record ConversationArchiveRuleInput(
+    Guid? Id,
+    bool Enabled,
+    string? Name,
+    DialogInput Source,
+    bool IncludeOutgoing,
+    bool ForwardIncomingMessages,
+    DialogInput? Target,
+    IReadOnlyList<DialogInput>? Targets,
+    int BackfillLimit)
+{
+    public ConversationArchiveRule ToModel() => new()
+    {
+        Id = Id ?? Guid.NewGuid(),
+        Enabled = Enabled,
+        Name = Name?.Trim() ?? "",
+        SourceChatId = Source.Id,
+        SourceChatKind = Source.Kind,
+        SourceChatTitle = Source.Name,
+        IncludeOutgoing = IncludeOutgoing,
+        ForwardIncomingMessages = ForwardIncomingMessages,
+        TargetPeerId = Target?.Id,
+        TargetPeerKind = Target?.Kind ?? "",
+        TargetPeerTitle = Target?.Name ?? "",
+        Targets = Targets?.Select(x => new TelegramDeliveryTarget
+        {
+            Id = x.Id,
+            Kind = x.Kind,
+            Title = x.Name
+        }).ToList() ?? []
+    };
+}
 internal sealed record ExceptionAlertsInput(
     bool TelegramNotificationsEnabled,
     bool EmailNotificationsEnabled,
@@ -628,6 +701,7 @@ internal sealed record ExceptionAlertsInput(
     long? TelegramPeerId,
     string? TelegramPeerKind,
     string? TelegramPeerTitle,
+    IReadOnlyList<TelegramDeliveryTarget>? TelegramTargets,
     string? EmailRecipient)
 {
     public ExceptionAlertSettings ToModel()
@@ -644,6 +718,7 @@ internal sealed record ExceptionAlertsInput(
             TelegramPeerId = TelegramPeerId,
             TelegramPeerKind = TelegramPeerKind?.Trim() ?? "",
             TelegramPeerTitle = TelegramPeerTitle?.Trim() ?? "",
+            TelegramTargets = TelegramTargets?.ToList() ?? [],
             EmailRecipient = EmailRecipient?.Trim() ?? ""
         };
     }
@@ -655,30 +730,39 @@ internal sealed record MentionAlertsInput(
     bool NotificationsEnabled,
     long? TargetPeerId,
     string? TargetPeerKind,
-    string? TargetPeerTitle)
+    string? TargetPeerTitle,
+    IReadOnlyList<TelegramDeliveryTarget>? Targets)
 {
     public MentionAlertSettings ToModel() => new()
     {
         NotificationsEnabled = NotificationsEnabled,
         TargetPeerId = TargetPeerId,
         TargetPeerKind = TargetPeerKind?.Trim() ?? "",
-        TargetPeerTitle = TargetPeerTitle?.Trim() ?? ""
+        TargetPeerTitle = TargetPeerTitle?.Trim() ?? "",
+        Targets = Targets?.ToList() ?? []
     };
 }
 
 internal sealed record ScheduleInput(
     Guid? Id,
     bool Enabled,
+    ScheduledTaskType TaskType,
+    string? Name,
     long ChatId,
     string ChatKind,
     string ChatTitle,
+    IReadOnlyList<TelegramDeliveryTarget>? TelegramTargets,
     string Time,
     SchedulePeriod Period,
     IReadOnlyList<DayOfWeek>? WeekDays,
     string Message,
+    string? DeliveryEmail,
+    int TopCount,
+    int ResearchWatchCount,
     long? ConfirmationPeerId,
     string? ConfirmationPeerKind,
     string? ConfirmationPeerTitle,
+    IReadOnlyList<TelegramDeliveryTarget>? ConfirmationTelegramTargets,
     string? ConfirmationEmail,
     string? ConfirmationText)
 {
@@ -689,16 +773,23 @@ internal sealed record ScheduleInput(
         {
             Id = Id ?? Guid.NewGuid(),
             Enabled = Enabled,
+            TaskType = TaskType,
+            Name = Name?.Trim() ?? "",
             ChatId = ChatId,
             ChatKind = ChatKind,
             ChatTitle = ChatTitle,
+            TelegramTargets = TelegramTargets?.ToList() ?? [],
             Time = time,
             Period = Period,
             WeekDays = WeekDays?.Distinct().ToList() ?? [],
             Message = Message,
+            DeliveryEmail = DeliveryEmail?.Trim() ?? "",
+            TopCount = Math.Clamp(TopCount, 0, 10),
+            ResearchWatchCount = ResearchWatchCount >= 15 ? 15 : 10,
             ConfirmationPeerId = ConfirmationPeerId,
             ConfirmationPeerKind = ConfirmationPeerKind?.Trim() ?? "",
             ConfirmationPeerTitle = ConfirmationPeerTitle?.Trim() ?? "",
+            ConfirmationTelegramTargets = ConfirmationTelegramTargets?.ToList() ?? [],
             ConfirmationEmail = ConfirmationEmail?.Trim() ?? "",
             ConfirmationText = string.IsNullOrWhiteSpace(ConfirmationText)
                 ? "签到完成：{群聊}，时间 {时间}"
@@ -717,6 +808,7 @@ internal sealed record IntervalChatRuleInput(
     long TargetChatId,
     string TargetChatKind,
     string TargetChatTitle,
+    IReadOnlyList<TelegramDeliveryTarget>? Targets,
     int IntervalMinutes,
     int MinimumMessageCount,
     int SummaryLineCount)
@@ -732,6 +824,7 @@ internal sealed record IntervalChatRuleInput(
         TargetChatId = TargetChatId,
         TargetChatKind = TargetChatKind,
         TargetChatTitle = TargetChatTitle,
+        Targets = Targets?.ToList() ?? [],
         IntervalMinutes = IntervalMinutes,
         MinimumMessageCount = MinimumMessageCount,
         SummaryLineCount = SummaryLineCount,

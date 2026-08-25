@@ -770,23 +770,36 @@ public sealed class TelegramService : ITelegramService
     }
 
     public async Task SendScheduledAsync(ScheduledMessage schedule, bool manual = false)
+        => await SendScheduledContentAsync(schedule, schedule.Message, manual);
+
+    public async Task SendScheduledContentAsync(ScheduledMessage schedule, string text, bool manual = false)
     {
-        var key = manual
-            ? $"schedule-manual:{schedule.Id:N}:{DateTimeOffset.UtcNow:yyyyMMddHHmmssfff}:{Guid.NewGuid():N}"
-            : $"schedule:{schedule.Id:N}:{DateOnly.FromDateTime(DateTime.Now):yyyyMMdd}";
-        await SendReliableAsync(
-            schedule.ChatId, schedule.ChatKind, schedule.ChatTitle, "Schedule", schedule.Message, key,
-            allowFailedRetry: true, allowUnknownRetry: false);
+        var targets = TelegramDeliveryTargets.Normalize(
+            schedule.TelegramTargets, schedule.ChatId, schedule.ChatKind, schedule.ChatTitle);
+        foreach (var target in targets)
+        {
+            var key = manual
+                ? $"schedule-manual:{schedule.Id:N}:{target.Kind}:{target.Id}:{DateTimeOffset.UtcNow:yyyyMMddHHmmssfff}:{Guid.NewGuid():N}"
+                : $"schedule:{schedule.Id:N}:{target.Kind}:{target.Id}:{DateOnly.FromDateTime(DateTime.Now):yyyyMMdd}";
+            await SendReliableAsync(
+                target.Id, target.Kind, target.Title, "Schedule", text, key,
+                allowFailedRetry: true, allowUnknownRetry: false);
+        }
     }
 
     public async Task SendConfirmationAsync(ScheduledMessage schedule, string text)
     {
         EnsureLogin();
-        if (schedule.ConfirmationPeerId is not long id) return;
-        var key = $"confirmation:{schedule.Id:N}:{DateOnly.FromDateTime(DateTime.Now):yyyyMMdd}:{id}";
-        await SendReliableAsync(
-            id, schedule.ConfirmationPeerKind, schedule.ConfirmationPeerTitle,
-            "Confirmation", text, key, allowFailedRetry: true, allowUnknownRetry: false);
+        var targets = TelegramDeliveryTargets.Normalize(
+            schedule.ConfirmationTelegramTargets, schedule.ConfirmationPeerId,
+            schedule.ConfirmationPeerKind, schedule.ConfirmationPeerTitle);
+        foreach (var target in targets)
+        {
+            var key = $"confirmation:{schedule.Id:N}:{DateOnly.FromDateTime(DateTime.Now):yyyyMMdd}:{target.Kind}:{target.Id}";
+            await SendReliableAsync(
+                target.Id, target.Kind, target.Title,
+                "Confirmation", text, key, allowFailedRetry: true, allowUnknownRetry: false);
+        }
     }
 
     public async Task<IReadOnlyList<OutgoingMessageRecord>> QueryOutboxAsync(int limit = 200)
@@ -1381,11 +1394,13 @@ public sealed class TelegramService : ITelegramService
             {
                 switch (rule.Action)
                 {
-                    case AutomationAction.Telegram when rule.TargetPeerId is long targetId:
-                        await SendReliableAsync(
-                            targetId, rule.TargetPeerKind, rule.TargetPeerTitle, "Automation", text,
-                            $"automation:{rule.Id:N}:{line.ChatId}:{line.MessageId}",
-                            allowFailedRetry: true, allowUnknownRetry: false);
+                    case AutomationAction.Telegram:
+                        foreach (var target in TelegramDeliveryTargets.Normalize(
+                                     rule.Targets, rule.TargetPeerId, rule.TargetPeerKind, rule.TargetPeerTitle))
+                            await SendReliableAsync(
+                                target.Id, target.Kind, target.Title, "Automation", text,
+                                $"automation:{rule.Id:N}:{line.ChatId}:{line.MessageId}:{target.Kind}:{target.Id}",
+                                allowFailedRetry: true, allowUnknownRetry: false);
                         break;
                     case AutomationAction.Email when !string.IsNullOrWhiteSpace(rule.EmailRecipient):
                         if (_connectionSettings is null) throw new InvalidOperationException("尚未加载邮件配置");

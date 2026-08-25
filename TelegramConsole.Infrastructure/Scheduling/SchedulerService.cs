@@ -13,6 +13,7 @@ public sealed class SchedulerService : ISchedulerService
     private readonly ISettingsStore _store;
     private readonly IAppLogger _logger;
     private readonly AppSettings _settings;
+    private readonly IReadOnlyDictionary<ScheduledTaskType, IScheduledTaskContentProvider> _contentProviders;
     private readonly Task _initialization;
     private IScheduler? _scheduler;
     private AccountProfile? _activeAccount;
@@ -26,6 +27,12 @@ public sealed class SchedulerService : ISchedulerService
         _store = store;
         _settings = settings;
         _logger = logger;
+        _contentProviders = new IScheduledTaskContentProvider[]
+        {
+            new StaticMessageContentProvider(),
+            new AShareMarketContentProvider(ScheduledTaskType.AShareOpen, "open", logger),
+            new AShareMarketContentProvider(ScheduledTaskType.AShareClose, "close", logger)
+        }.ToDictionary(x => x.TaskType);
         _initialization = InitializeAsync();
     }
 
@@ -110,7 +117,6 @@ public sealed class SchedulerService : ISchedulerService
     public async Task RunDueTasksAsync()
     {
         await _initialization;
-        if (!_telegram.IsLoggedIn) return;
         var now = DateTime.Now;
         var today = DateOnly.FromDateTime(now);
         if (_activeAccount is null) return;
@@ -132,35 +138,70 @@ public sealed class SchedulerService : ISchedulerService
         var now = DateTime.Now;
         var today = DateOnly.FromDateTime(now);
         if (task.LastSentDate == today && !isManual) return;
-        if (!_telegram.IsLoggedIn)
-        {
-            if (isManual) throw new InvalidOperationException("请先登录 Telegram，再立即执行任务");
-            Report(AppLogLevel.Warning, $"Quartz 任务等待登录后补发：{task.ChatTitle}");
-            return;
-        }
-
+        task.LastRunAt = new DateTimeOffset(now);
+        task.LastRunStatus = "执行中";
+        task.LastRunDetail = "正在生成并投递任务内容";
         try
         {
-            await _telegram.SendScheduledAsync(task, isManual);
-            if (!isManual)
+            if (!_contentProviders.TryGetValue(task.TaskType, out var provider))
+                throw new InvalidOperationException($"尚未注册任务执行器：{task.TaskType}");
+            var content = await provider.GenerateAsync(
+                task,
+                today,
+                allowLatestAvailable: isManual,
+                CancellationToken.None);
+            if (content.Skipped)
             {
-                task.LastSentDate = today;
-                if (_activeAccount is not null) _store.SaveAccount(_activeAccount);
+                SaveRunState(task, $"已跳过：{content.Detail}", content.Detail, now, markSent: !isManual);
+                Report(AppLogLevel.Information, $"Quartz 任务已跳过：{TaskLabel(task)}，{content.Detail}");
+                return;
             }
+
+            var delivered = false;
+            var telegramTargets = TelegramDeliveryTargets.Normalize(
+                task.TelegramTargets, task.ChatId, task.ChatKind, task.ChatTitle);
+            if (telegramTargets.Count > 0)
+            {
+                if (!_telegram.IsLoggedIn)
+                    throw new InvalidOperationException("Telegram 账户离线，无法投递任务消息");
+                await _telegram.SendScheduledContentAsync(task, content.Text, isManual);
+                delivered = true;
+            }
+            if (!string.IsNullOrWhiteSpace(task.DeliveryEmail))
+            {
+                await EmailNotificationService.SendAsync(
+                    _settings.Email, task.DeliveryEmail, content.Subject, content.Text);
+                delivered = true;
+            }
+            if (!delivered) throw new InvalidOperationException("任务至少需要一个 Telegram 或邮件投递目标");
+
+            if (!isManual)
+                task.LastSentDate = today;
+            SaveRunState(
+                task,
+                content.UsedLatestAvailable ? "执行成功（最近可用行情）" : "执行成功",
+                content.Detail,
+                now,
+                markSent: false);
             var executionType = isManual ? " 手动" : isRecovery ? " 补发" : "";
-            Report(AppLogLevel.Information, $"Quartz{executionType}任务已发送：{task.ChatTitle}（任务 {task.Id}）");
+            Report(AppLogLevel.Information, $"Quartz{executionType}任务已发送：{TaskLabel(task)}（任务 {task.Id}）");
         }
         catch (Exception ex)
         {
-            Report(AppLogLevel.Error, $"Quartz 任务失败：{task.ChatTitle}", ex);
+            SaveRunState(task, "执行失败", ex.Message, now, markSent: false);
+            Report(AppLogLevel.Error, $"Quartz 任务失败：{TaskLabel(task)}", ex);
             throw;
         }
 
+        if (task.TaskType != ScheduledTaskType.StaticMessage) return;
         var confirmation = FormatConfirmation(task, now);
-        if (task.ConfirmationPeerId is not null)
+        var confirmationTargets = TelegramDeliveryTargets.Normalize(
+            task.ConfirmationTelegramTargets, task.ConfirmationPeerId,
+            task.ConfirmationPeerKind, task.ConfirmationPeerTitle);
+        if (confirmationTargets.Count > 0)
             await TryNotifyAsync(
                 () => _telegram.SendConfirmationAsync(task, confirmation),
-                $"完成确认已发送到 Telegram：{task.ConfirmationPeerTitle}",
+                $"完成确认已发送到 {confirmationTargets.Count} 个 Telegram 目标",
                 "Telegram 完成确认发送失败");
         if (!string.IsNullOrWhiteSpace(task.ConfirmationEmail))
             await TryNotifyAsync(
@@ -170,6 +211,18 @@ public sealed class SchedulerService : ISchedulerService
                 $"完成确认邮件已发送到：{task.ConfirmationEmail}",
                 "完成确认邮件发送失败");
     }
+
+    private void SaveRunState(ScheduledMessage task, string status, string detail, DateTime now, bool markSent)
+    {
+        task.LastRunAt = new DateTimeOffset(now);
+        task.LastRunStatus = status;
+        task.LastRunDetail = detail;
+        if (markSent) task.LastSentDate = DateOnly.FromDateTime(now);
+        if (_activeAccount is not null) _store.SaveAccount(_activeAccount);
+    }
+
+    private static string TaskLabel(ScheduledMessage task) =>
+        string.IsNullOrWhiteSpace(task.Name) ? task.ChatTitle : task.Name;
 
     private async Task TryNotifyAsync(Func<Task> action, string success, string failure)
     {

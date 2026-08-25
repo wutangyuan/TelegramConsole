@@ -49,7 +49,9 @@ public sealed class MentionMonitorService : IMentionMonitorService
         try
         {
             var status = _activeSettings?.NotificationsEnabled == true &&
-                         _activeSettings.TargetPeerId is not null
+                         TelegramDeliveryTargets.Normalize(
+                             _activeSettings.Targets, _activeSettings.TargetPeerId,
+                             _activeSettings.TargetPeerKind, _activeSettings.TargetPeerTitle).Count > 0
                 ? "待发送"
                 : "未配置";
             var id = Insert(line, status);
@@ -139,11 +141,14 @@ public sealed class MentionMonitorService : IMentionMonitorService
     public async Task SendTestNotificationAsync()
     {
         var settings = _activeSettings ?? throw new InvalidOperationException("请先登录 Telegram 账号");
-        if (!settings.NotificationsEnabled || settings.TargetPeerId is not long targetId)
+        var targets = TelegramDeliveryTargets.Normalize(
+            settings.Targets, settings.TargetPeerId, settings.TargetPeerKind, settings.TargetPeerTitle);
+        if (!settings.NotificationsEnabled || targets.Count == 0)
             throw new InvalidOperationException("请先启用通知并选择机器人或私聊");
-        await _telegram.SendAsync(
-            new DialogItem(settings.TargetPeerTitle, targetId, settings.TargetPeerKind, false),
-            $"【@我的消息通知测试】\n账号：{_telegram.CurrentUser}\n时间：{DateTime.Now:yyyy-MM-dd HH:mm:ss}");
+        foreach (var target in targets)
+            await _telegram.SendAsync(
+                new DialogItem(target.Title, target.Id, target.Kind, false),
+                $"【@我的消息通知测试】\n账号：{_telegram.CurrentUser}\n时间：{DateTime.Now:yyyy-MM-dd HH:mm:ss}");
     }
 
     private async Task ProcessNotificationsAsync()
@@ -155,16 +160,20 @@ public sealed class MentionMonitorService : IMentionMonitorService
     private async Task SendNotificationAsync(long id)
     {
         var settings = _activeSettings;
-        if (_activeUserId == 0 || settings?.TargetPeerId is not long targetId) return;
+        if (_activeUserId == 0 || settings is null) return;
+        var targets = TelegramDeliveryTargets.Normalize(
+            settings.Targets, settings.TargetPeerId, settings.TargetPeerKind, settings.TargetPeerTitle);
+        if (targets.Count == 0) return;
         var record = await GetByIdAsync(id);
         if (record is null) return;
         try
         {
             var text = $"【有人 @ 我】\n群聊：{record.ChatName}\n发送人：{record.Sender}\n时间：{record.OccurredAt:yyyy-MM-dd HH:mm:ss}\n\n{record.Message}";
             if (text.Length > 3500) text = text[..3500] + "\n…内容已截断";
-            await _telegram.SendAsync(
-                new DialogItem(settings.TargetPeerTitle, targetId, settings.TargetPeerKind, false), text);
-            await UpdateStatusAsync(id, "已发送");
+            foreach (var target in targets)
+                await _telegram.SendAsync(
+                    new DialogItem(target.Title, target.Id, target.Kind, false), text);
+            await UpdateStatusAsync(id, $"已发送到 {targets.Count} 个目标");
         }
         catch (Exception ex)
         {

@@ -141,17 +141,19 @@ public sealed class IntervalChatAutomationService : IIntervalChatAutomationServi
                 return;
             }
 
-            var target = new DialogItem(
-                rule.TargetChatTitle, rule.TargetChatId, rule.TargetChatKind,
-                !string.Equals(rule.TargetChatKind, "User", StringComparison.Ordinal));
+            var targets = TelegramDeliveryTargets.Normalize(
+                rule.Targets, rule.TargetChatId, rule.TargetChatKind, rule.TargetChatTitle);
             var digest = BuildDigest(rule, eligible, windowStart, now);
-            await _telegram.SendAsync(target, digest);
+            foreach (var target in targets)
+                await _telegram.SendAsync(
+                    new DialogItem(target.Title, target.Id, target.Kind,
+                        !string.Equals(target.Kind, "User", StringComparison.Ordinal)), digest);
             rule.LastSentAt = now;
             rule.WindowStartedAt = now;
             rule.LastCheckedAt = now;
             rule.LastStatus = $"已发送，共分析 {eligible.Length} 条消息";
             Persist();
-            Report($"{rule.Name}：{rule.LastStatus}，目标 {rule.TargetChatTitle}{(manual ? "（手动检查）" : "")}");
+            Report($"{rule.Name}：{rule.LastStatus}，目标 {targets.Count} 个{(manual ? "（手动检查）" : "")}");
         }
         catch (Exception ex)
         {
@@ -212,8 +214,14 @@ public sealed class IntervalChatAutomationService : IIntervalChatAutomationServi
         rule.IntervalMinutes = Math.Clamp(rule.IntervalMinutes, 1, 1440);
         rule.MinimumMessageCount = Math.Clamp(rule.MinimumMessageCount, 1, 300);
         rule.SummaryLineCount = Math.Clamp(rule.SummaryLineCount, 1, 30);
-        if (rule.SourceChatId == 0 || rule.TargetChatId == 0)
+        rule.Targets = TelegramDeliveryTargets.Normalize(
+            rule.Targets, rule.TargetChatId, rule.TargetChatKind, rule.TargetChatTitle);
+        if (rule.SourceChatId == 0 || rule.Targets.Count == 0)
             throw new InvalidOperationException("必须选择来源会话和发送目标");
+        var first = rule.Targets[0];
+        rule.TargetChatId = first.Id;
+        rule.TargetChatKind = first.Kind;
+        rule.TargetChatTitle = first.Title;
     }
 
     public void Dispose()

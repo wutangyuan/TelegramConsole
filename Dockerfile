@@ -16,7 +16,7 @@ RUN dotnet publish TelegramConsole.Web/TelegramConsole.Web.csproj -c Release -o 
 FROM mcr.microsoft.com/dotnet/aspnet:8.0 AS final
 USER root
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends curl ca-certificates tzdata \
+    && apt-get install -y --no-install-recommends curl ca-certificates tzdata python3 \
     && rm -rf /var/lib/apt/lists/*
 WORKDIR /app
 COPY --from=build --chown=app:app /app/publish .

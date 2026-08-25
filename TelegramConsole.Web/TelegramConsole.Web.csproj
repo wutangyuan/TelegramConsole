@@ -10,5 +10,8 @@
     <ProjectReference Include="..\TelegramConsole.Infrastructure\TelegramConsole.Infrastructure.csproj" />
     <ProjectReference Include="..\TelegramConsole.Runtime\TelegramConsole.Runtime.csproj" />
   </ItemGroup>
+  <ItemGroup>
+    <Content Include="Skills\**\*" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+  </ItemGroup>
 </Project>
 

@@ -3,6 +3,8 @@
 output/
 **/bin/
 **/obj/
+**/__pycache__/
+*.py[cod]
 *.user
 *.suo
 *.userosscache

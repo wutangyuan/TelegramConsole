@@ -115,7 +115,10 @@ public sealed class ExceptionMonitorService : IExceptionMonitorService
     private long Insert(AppLogEntry entry)
     {
         var alert = _activeAlerts ?? new ExceptionAlertSettings { NotificationsEnabled = false };
-        var telegramStatus = ChannelStatus(alert.NotificationsEnabled, alert.TelegramPeerId is not null, entry.Level, alert.MinimumLevel);
+        var telegramStatus = ChannelStatus(alert.NotificationsEnabled,
+            TelegramDeliveryTargets.Normalize(alert.TelegramTargets, alert.TelegramPeerId,
+                alert.TelegramPeerKind, alert.TelegramPeerTitle).Count > 0,
+            entry.Level, alert.MinimumLevel);
         var emailStatus = ChannelStatus(alert.EmailNotificationsEnabled, !string.IsNullOrWhiteSpace(alert.EmailRecipient), entry.Level, alert.MinimumLevel);
         using var connection = OpenConnection();
         using var command = connection.CreateCommand();
@@ -207,16 +210,20 @@ public sealed class ExceptionMonitorService : IExceptionMonitorService
         var text = $"【Telegram 控制台异常通知测试】\n时间：{DateTime.Now:yyyy-MM-dd HH:mm:ss}\n设备：{Environment.MachineName}\n如果收到此消息，说明通知配置正常。";
         var attempts = 0;
         var errors = new List<string>();
-        if (alert.NotificationsEnabled && alert.TelegramPeerId is long peerId)
+        var telegramTargets = TelegramDeliveryTargets.Normalize(
+            alert.TelegramTargets, alert.TelegramPeerId, alert.TelegramPeerKind, alert.TelegramPeerTitle);
+        if (alert.NotificationsEnabled && telegramTargets.Count > 0)
         {
             attempts++;
-            try
+            foreach (var target in telegramTargets)
             {
-                await _telegram.SendAsync(
-                    new DialogItem(alert.TelegramPeerTitle, peerId, alert.TelegramPeerKind, alert.TelegramPeerKind != "User"),
-                    text);
+                try
+                {
+                    await _telegram.SendAsync(
+                        new DialogItem(target.Title, target.Id, target.Kind, target.Kind != "User"), text);
+                }
+                catch (Exception ex) { errors.Add($"Telegram（{target.Title}）：{ex.Message}"); }
             }
-            catch (Exception ex) { errors.Add("Telegram：" + ex.Message); }
         }
         if (alert.EmailNotificationsEnabled && !string.IsNullOrWhiteSpace(alert.EmailRecipient))
         {
@@ -249,16 +256,23 @@ public sealed class ExceptionMonitorService : IExceptionMonitorService
         var text = BuildNotification(record);
 
         var telegramStatus = "未配置";
-        if (alert.NotificationsEnabled && alert.TelegramPeerId is long peerId)
+        var telegramTargets = TelegramDeliveryTargets.Normalize(
+            alert.TelegramTargets, alert.TelegramPeerId, alert.TelegramPeerKind, alert.TelegramPeerTitle);
+        if (alert.NotificationsEnabled && telegramTargets.Count > 0)
         {
-            try
+            var failures = new List<string>();
+            foreach (var target in telegramTargets)
             {
-                await _telegram.SendAsync(
-                    new DialogItem(alert.TelegramPeerTitle, peerId, alert.TelegramPeerKind, alert.TelegramPeerKind != "User"),
-                    text);
-                telegramStatus = "已发送";
+                try
+                {
+                    await _telegram.SendAsync(
+                        new DialogItem(target.Title, target.Id, target.Kind, target.Kind != "User"), text);
+                }
+                catch (Exception ex) { failures.Add($"{target.Title}: {ex.Message}"); }
             }
-            catch (Exception ex) { telegramStatus = Failure(ex); }
+            telegramStatus = failures.Count == 0
+                ? $"已发送到 {telegramTargets.Count} 个目标"
+                : $"部分失败：{string.Join("；", failures)}";
         }
 
         var emailStatus = "未配置";
@@ -283,7 +297,8 @@ public sealed class ExceptionMonitorService : IExceptionMonitorService
 
     private static bool ShouldNotify(ExceptionAlertSettings? alert, AppLogLevel level) =>
         alert is not null && level >= alert.MinimumLevel &&
-        (alert.NotificationsEnabled && alert.TelegramPeerId is not null ||
+        (alert.NotificationsEnabled && TelegramDeliveryTargets.Normalize(
+             alert.TelegramTargets, alert.TelegramPeerId, alert.TelegramPeerKind, alert.TelegramPeerTitle).Count > 0 ||
          alert.EmailNotificationsEnabled && !string.IsNullOrWhiteSpace(alert.EmailRecipient));
 
     private static string ChannelStatus(bool enabled, bool configured, AppLogLevel level, AppLogLevel minimumLevel) =>

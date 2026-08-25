@@ -52,6 +52,7 @@ public sealed class AutomationRule
     public long? TargetPeerId { get; set; }
     public string TargetPeerKind { get; set; } = "";
     public string TargetPeerTitle { get; set; } = "";
+    public List<TelegramDeliveryTarget> Targets { get; set; } = [];
     public string EmailRecipient { get; set; } = "";
     public string MessageTemplate { get; set; } = "规则 {规则} 命中：[{群聊}] {发送人}: {内容}";
 }

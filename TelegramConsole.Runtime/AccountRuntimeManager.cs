@@ -117,6 +117,14 @@ public sealed class AccountRuntimeManager : IAsyncDisposable
     public IReadOnlyList<AutomationRule> GetAutomationRules(Guid id) => Get(id).GetAutomationRules();
     public void UpsertAutomationRule(Guid id, AutomationRule rule) => Get(id).UpsertAutomationRule(rule);
     public void DeleteAutomationRule(Guid id, Guid ruleId) => Get(id).DeleteAutomationRule(ruleId);
+    public IReadOnlyList<ConversationArchiveRule> GetConversationArchiveRules(Guid id) =>
+        Get(id).GetConversationArchiveRules();
+    public Task UpsertConversationArchiveRuleAsync(Guid id, ConversationArchiveRule rule, int backfillLimit = 0) =>
+        Get(id).UpsertConversationArchiveRuleAsync(rule, backfillLimit);
+    public void DeleteConversationArchiveRule(Guid id, Guid ruleId) =>
+        Get(id).DeleteConversationArchiveRule(ruleId);
+    public Task<IReadOnlyList<ConversationArchiveRecord>> QueryConversationArchiveAsync(
+        Guid id, ConversationArchiveQuery query) => Get(id).QueryConversationArchiveAsync(query);
     public IReadOnlyList<AiAutoReplyRule> GetAiAutoReplyRules(Guid id) => Get(id).GetAiAutoReplyRules();
     public void UpsertAiAutoReplyRule(Guid id, AiAutoReplyRule rule) => Get(id).UpsertAiAutoReplyRule(rule);
     public void DeleteAiAutoReplyRule(Guid id, Guid ruleId) => Get(id).DeleteAiAutoReplyRule(ruleId);
@@ -240,6 +248,7 @@ internal sealed class AccountRuntime : IAsyncDisposable
     private readonly object _logsSync = new();
     private readonly SemaphoreSlim _aiAutoReplyGate = new(1, 1);
     private readonly HashSet<string> _handledAiAutoReplyMessages = [];
+    private readonly ConversationArchiveStore _conversationArchiveStore;
     private TelegramService? _telegram;
     private SchedulerService? _scheduler;
     private ExceptionMonitorService? _exceptionMonitor;
@@ -273,6 +282,7 @@ internal sealed class AccountRuntime : IAsyncDisposable
         _catalog = catalog;
         _store = store;
         _dataDirectory = dataDirectory;
+        _conversationArchiveStore = new ConversationArchiveStore(store);
     }
 
     public ExceptionAlertSettings GetExceptionAlerts()
@@ -284,6 +294,14 @@ internal sealed class AccountRuntime : IAsyncDisposable
     public void SaveExceptionAlerts(ExceptionAlertSettings settings)
     {
         var profile = _profile ?? throw new InvalidOperationException("请先完成 Telegram 登录后再配置异常通知");
+        settings.TelegramTargets = TelegramDeliveryTargets.Normalize(
+            settings.TelegramTargets, settings.TelegramPeerId, settings.TelegramPeerKind, settings.TelegramPeerTitle);
+        SyncExceptionLegacyTarget(settings);
+        settings.EmailRecipient = EmailNotificationService.NormalizeRecipients(settings.EmailRecipient ?? "");
+        if (settings.NotificationsEnabled && settings.TelegramTargets.Count == 0)
+            throw new ArgumentException("启用 Telegram 异常通知时必须至少选择一个接收目标");
+        if (settings.EmailNotificationsEnabled && string.IsNullOrWhiteSpace(settings.EmailRecipient))
+            throw new ArgumentException("启用异常邮件通知时必须至少填写一个收件邮箱");
         profile.ExceptionAlerts = CloneExceptionAlerts(settings);
         _store.SaveAccount(profile);
         _exceptionMonitor?.ActivateAccount(profile.UserId, profile.ExceptionAlerts);
@@ -298,7 +316,10 @@ internal sealed class AccountRuntime : IAsyncDisposable
     public void SaveMentionAlerts(MentionAlertSettings settings)
     {
         var profile = _profile ?? throw new InvalidOperationException("请先完成 Telegram 登录后再配置 @我的消息通知");
-        if (settings.NotificationsEnabled && settings.TargetPeerId is null)
+        settings.Targets = TelegramDeliveryTargets.Normalize(
+            settings.Targets, settings.TargetPeerId, settings.TargetPeerKind, settings.TargetPeerTitle);
+        SyncMentionLegacyTarget(settings);
+        if (settings.NotificationsEnabled && settings.Targets.Count == 0)
             throw new ArgumentException("启用通知时必须选择机器人或私聊目标");
         profile.MentionAlerts = CloneMentionAlerts(settings);
         _store.SaveAccount(profile);
@@ -418,6 +439,8 @@ internal sealed class AccountRuntime : IAsyncDisposable
         TelegramPeerId = settings.TelegramPeerId,
         TelegramPeerKind = settings.TelegramPeerKind,
         TelegramPeerTitle = settings.TelegramPeerTitle,
+        TelegramTargets = TelegramDeliveryTargets.Normalize(
+            settings.TelegramTargets, settings.TelegramPeerId, settings.TelegramPeerKind, settings.TelegramPeerTitle),
         EmailRecipient = settings.EmailRecipient
     };
 
@@ -426,8 +449,26 @@ internal sealed class AccountRuntime : IAsyncDisposable
         NotificationsEnabled = settings.NotificationsEnabled,
         TargetPeerId = settings.TargetPeerId,
         TargetPeerKind = settings.TargetPeerKind,
-        TargetPeerTitle = settings.TargetPeerTitle
+        TargetPeerTitle = settings.TargetPeerTitle,
+        Targets = TelegramDeliveryTargets.Normalize(
+            settings.Targets, settings.TargetPeerId, settings.TargetPeerKind, settings.TargetPeerTitle)
     };
+
+    private static void SyncExceptionLegacyTarget(ExceptionAlertSettings settings)
+    {
+        var first = settings.TelegramTargets.FirstOrDefault();
+        settings.TelegramPeerId = first?.Id;
+        settings.TelegramPeerKind = first?.Kind ?? "";
+        settings.TelegramPeerTitle = first?.Title ?? "";
+    }
+
+    private static void SyncMentionLegacyTarget(MentionAlertSettings settings)
+    {
+        var first = settings.Targets.FirstOrDefault();
+        settings.TargetPeerId = first?.Id;
+        settings.TargetPeerKind = first?.Kind ?? "";
+        settings.TargetPeerTitle = first?.Title ?? "";
+    }
 
 
     private async Task CompleteLoginAsync()
@@ -529,8 +570,50 @@ internal sealed class AccountRuntime : IAsyncDisposable
             UpsertMessage(line);
         }
         _lastActivityAt = DateTimeOffset.Now;
+        _ = ProcessConversationArchiveAsync(line);
         if (!line.IsOutgoing)
             _ = ProcessAiAutoReplyAsync(line);
+    }
+
+    private async Task ProcessConversationArchiveAsync(ChatLine line)
+    {
+        var profile = _profile;
+        var telegram = _telegram;
+        if (profile is null || telegram is null || line.MessageId == 0) return;
+        var rule = profile.ConversationArchiveRules.FirstOrDefault(x => x.Enabled &&
+            x.SourceChatId == line.ChatId &&
+            string.Equals(x.SourceChatKind, line.ChatKind, StringComparison.OrdinalIgnoreCase));
+        if (rule is null || line.IsOutgoing && !rule.IncludeOutgoing) return;
+        try
+        {
+            var targets = TelegramDeliveryTargets.Normalize(
+                rule.Targets, rule.TargetPeerId, rule.TargetPeerKind, rule.TargetPeerTitle);
+            var shouldForward = !line.IsOutgoing && rule.ForwardIncomingMessages && targets.Count > 0;
+            var inserted = await _conversationArchiveStore.UpsertAsync(
+                profile.UserId, rule.Id, line, shouldForward ? "待转发" : "");
+            if (!inserted || !shouldForward) return;
+            try
+            {
+                var source = new DialogItem(line.Chat, line.ChatId, line.ChatKind, line.IsGroup);
+                foreach (var item in targets)
+                {
+                    var target = new DialogItem(item.Title, item.Id, item.Kind, item.Kind != "User");
+                    await telegram.ForwardMessagesAsync(source, [line.MessageId], target);
+                }
+                await _conversationArchiveStore.SetForwardStatusAsync(
+                    profile.UserId, line.ChatId, line.ChatKind, line.MessageId, $"已转发到 {targets.Count} 个目标");
+            }
+            catch (Exception ex)
+            {
+                await _conversationArchiveStore.SetForwardStatusAsync(
+                    profile.UserId, line.ChatId, line.ChatKind, line.MessageId, $"转发失败：{ex.Message}");
+                _logger?.Warning("ConversationArchive", $"归档消息自动转发失败：{line.Chat} #{line.MessageId}", ex);
+            }
+        }
+        catch (Exception ex)
+        {
+            _logger?.Error("ConversationArchive", $"会话归档入库失败：{line.Chat} #{line.MessageId}", ex);
+        }
     }
 
     private async Task ProcessAiAutoReplyAsync(ChatLine line)
@@ -621,6 +704,8 @@ internal sealed class AccountRuntime : IAsyncDisposable
             }
         }
         _lastActivityAt = DateTimeOffset.Now;
+        var accountId = _profile?.UserId ?? Definition.TelegramUserId;
+        if (accountId != 0) _ = _conversationArchiveStore.MarkDeletedAsync(accountId, deletion);
     }
 
     private void UpsertMessage(ChatLine line)
@@ -921,13 +1006,19 @@ internal sealed class AccountRuntime : IAsyncDisposable
             _ = new Regex(rule.Pattern, RegexOptions.IgnoreCase, TimeSpan.FromSeconds(1));
         if (rule.Trigger == AutomationTrigger.Chat && rule.ChatId is null)
             throw new ArgumentException("指定会话触发条件必须选择会话");
-        if (rule.Action == AutomationAction.Telegram && rule.TargetPeerId is null)
+        rule.Targets = TelegramDeliveryTargets.Normalize(
+            rule.Targets, rule.TargetPeerId, rule.TargetPeerKind, rule.TargetPeerTitle);
+        var automationFirstTarget = rule.Targets.FirstOrDefault();
+        rule.TargetPeerId = automationFirstTarget?.Id;
+        rule.TargetPeerKind = automationFirstTarget?.Kind ?? "";
+        rule.TargetPeerTitle = automationFirstTarget?.Title ?? "";
+        if (rule.Action == AutomationAction.Telegram && rule.Targets.Count == 0)
             throw new ArgumentException("发送到 Telegram 必须选择目标");
         if (rule.Action == AutomationAction.Email && string.IsNullOrWhiteSpace(rule.EmailRecipient))
             throw new ArgumentException("发送邮件必须填写收件地址");
         rule.Name = rule.Name.Trim();
         rule.Pattern = rule.Pattern?.Trim() ?? "";
-        rule.EmailRecipient = rule.EmailRecipient?.Trim() ?? "";
+        rule.EmailRecipient = EmailNotificationService.NormalizeRecipients(rule.EmailRecipient ?? "");
         rule.MessageTemplate = string.IsNullOrWhiteSpace(rule.MessageTemplate)
             ? "规则 {规则} 命中：[{群聊}] {发送人}: {内容}"
             : rule.MessageTemplate.Trim();
@@ -945,6 +1036,80 @@ internal sealed class AccountRuntime : IAsyncDisposable
         _store.SaveAccount(profile);
         _telegram!.ConfigureAutomationRules(profile.AutomationRules);
     }
+
+    public IReadOnlyList<ConversationArchiveRule> GetConversationArchiveRules()
+    {
+        if (_profile is not null) return _profile.ConversationArchiveRules.ToArray();
+        return Definition.TelegramUserId != 0 &&
+               _store.Load().Accounts.TryGetValue(Definition.TelegramUserId, out var profile)
+            ? profile.ConversationArchiveRules.ToArray()
+            : [];
+    }
+
+    public async Task UpsertConversationArchiveRuleAsync(ConversationArchiveRule rule, int backfillLimit)
+    {
+        EnsureOnline();
+        var profile = _profile ?? throw new InvalidOperationException("账户会话归档配置尚未加载");
+        if (rule.SourceChatId == 0) throw new ArgumentException("请选择需要归档的来源会话");
+        if (string.IsNullOrWhiteSpace(rule.SourceChatKind)) throw new ArgumentException("来源会话类型无效");
+        rule.Name = string.IsNullOrWhiteSpace(rule.Name) ? rule.SourceChatTitle : rule.Name.Trim();
+        rule.SourceChatKind = rule.SourceChatKind.Trim();
+        rule.SourceChatTitle = rule.SourceChatTitle?.Trim() ?? "";
+        rule.TargetPeerKind = rule.TargetPeerKind?.Trim() ?? "";
+        rule.TargetPeerTitle = rule.TargetPeerTitle?.Trim() ?? "";
+        rule.Targets = TelegramDeliveryTargets.Normalize(
+            rule.Targets, rule.TargetPeerId, rule.TargetPeerKind, rule.TargetPeerTitle);
+        var archiveFirstTarget = rule.Targets.FirstOrDefault();
+        rule.TargetPeerId = archiveFirstTarget?.Id;
+        rule.TargetPeerKind = archiveFirstTarget?.Kind ?? "";
+        rule.TargetPeerTitle = archiveFirstTarget?.Title ?? "";
+        if (rule.ForwardIncomingMessages && rule.Targets.Count == 0)
+            throw new ArgumentException("启用自动转发时必须选择转发目标");
+        if (rule.Targets.Any(x => SamePeer(rule.SourceChatId, rule.SourceChatKind, x.Id, x.Kind)))
+            throw new ArgumentException("归档来源和转发目标不能是同一个会话");
+
+        var others = profile.ConversationArchiveRules.Where(x => x.Id != rule.Id).ToArray();
+        if (others.Any(x => SamePeer(x.SourceChatId, x.SourceChatKind, rule.SourceChatId, rule.SourceChatKind)))
+            throw new ArgumentException("该来源会话已经存在归档规则");
+        if (rule.ForwardIncomingMessages && rule.Targets.Any(target =>
+                others.Any(x => SamePeer(x.SourceChatId, x.SourceChatKind, target.Id, target.Kind))))
+            throw new ArgumentException("转发目标已是另一个归档来源，为防止循环转发不能保存");
+        if (others.Any(x => x.ForwardIncomingMessages && TelegramDeliveryTargets.Normalize(
+                x.Targets, x.TargetPeerId, x.TargetPeerKind, x.TargetPeerTitle).Any(target =>
+                    SamePeer(rule.SourceChatId, rule.SourceChatKind, target.Id, target.Kind))))
+            throw new ArgumentException("该来源会话是另一个归档规则的转发目标，为防止循环转发不能保存");
+
+        var index = profile.ConversationArchiveRules.FindIndex(x => x.Id == rule.Id);
+        if (index < 0) profile.ConversationArchiveRules.Add(rule);
+        else profile.ConversationArchiveRules[index] = rule;
+        _store.SaveAccount(profile);
+
+        var limit = Math.Clamp(backfillLimit, 0, 1000);
+        if (limit == 0) return;
+        var dialog = new DialogItem(
+            rule.SourceChatTitle, rule.SourceChatId, rule.SourceChatKind, rule.SourceChatKind != "User");
+        var history = await _telegram!.LoadHistoryAsync(dialog, limit);
+        foreach (var line in history.Where(x => rule.IncludeOutgoing || !x.IsOutgoing))
+            await _conversationArchiveStore.UpsertAsync(profile.UserId, rule.Id, line, "历史导入");
+    }
+
+    public void DeleteConversationArchiveRule(Guid ruleId)
+    {
+        EnsureOnline();
+        var profile = _profile ?? throw new InvalidOperationException("账户会话归档配置尚未加载");
+        profile.ConversationArchiveRules.RemoveAll(x => x.Id == ruleId);
+        _store.SaveAccount(profile);
+    }
+
+    public Task<IReadOnlyList<ConversationArchiveRecord>> QueryConversationArchiveAsync(
+        ConversationArchiveQuery query)
+    {
+        var accountId = _profile?.UserId ?? Definition.TelegramUserId;
+        return _conversationArchiveStore.QueryAsync(accountId, query);
+    }
+
+    private static bool SamePeer(long firstId, string firstKind, long secondId, string secondKind) =>
+        firstId == secondId && string.Equals(firstKind, secondKind, StringComparison.OrdinalIgnoreCase);
 
     public IReadOnlyList<AiAutoReplyRule> GetAiAutoReplyRules() =>
         _profile?.AiAutoReplyRules.ToArray() ?? [];
@@ -998,13 +1163,41 @@ internal sealed class AccountRuntime : IAsyncDisposable
     {
         EnsureOnline();
         if (_profile is null || _scheduler is null) throw new InvalidOperationException("账户任务尚未加载");
-        if (schedule.ChatId == 0 || string.IsNullOrWhiteSpace(schedule.Message))
-            throw new ArgumentException("群聊和发送内容不能为空");
+        schedule.DeliveryEmail = EmailNotificationService.NormalizeRecipients(schedule.DeliveryEmail ?? "");
+        schedule.ConfirmationEmail = EmailNotificationService.NormalizeRecipients(schedule.ConfirmationEmail ?? "");
+        schedule.TelegramTargets = TelegramDeliveryTargets.Normalize(
+            schedule.TelegramTargets, schedule.ChatId, schedule.ChatKind, schedule.ChatTitle);
+        var scheduleFirstTarget = schedule.TelegramTargets.FirstOrDefault();
+        schedule.ChatId = scheduleFirstTarget?.Id ?? 0;
+        schedule.ChatKind = scheduleFirstTarget?.Kind ?? "";
+        schedule.ChatTitle = scheduleFirstTarget?.Title ?? "";
+        schedule.ConfirmationTelegramTargets = TelegramDeliveryTargets.Normalize(
+            schedule.ConfirmationTelegramTargets, schedule.ConfirmationPeerId,
+            schedule.ConfirmationPeerKind, schedule.ConfirmationPeerTitle);
+        var confirmationFirstTarget = schedule.ConfirmationTelegramTargets.FirstOrDefault();
+        schedule.ConfirmationPeerId = confirmationFirstTarget?.Id;
+        schedule.ConfirmationPeerKind = confirmationFirstTarget?.Kind ?? "";
+        schedule.ConfirmationPeerTitle = confirmationFirstTarget?.Title ?? "";
+        if (schedule.TelegramTargets.Count == 0 && string.IsNullOrWhiteSpace(schedule.DeliveryEmail))
+            throw new ArgumentException("至少需要选择一个 Telegram 会话或填写投递邮箱");
+        if (schedule.TaskType == ScheduledTaskType.StaticMessage && string.IsNullOrWhiteSpace(schedule.Message))
+            throw new ArgumentException("固定消息内容不能为空");
         if (schedule.Time < TimeSpan.Zero || schedule.Time >= TimeSpan.FromDays(1))
             throw new ArgumentException("执行时间必须在 00:00 至 23:59 之间");
         if (schedule.Period == SchedulePeriod.Weekly && schedule.WeekDays.Count == 0)
             throw new ArgumentException("每周任务至少需要选择一天");
         schedule.WeekDays = schedule.WeekDays.Distinct().OrderBy(x => x).ToList();
+        schedule.Name = string.IsNullOrWhiteSpace(schedule.Name)
+            ? schedule.TaskType switch
+            {
+                ScheduledTaskType.AShareOpen => "A股每日开盘简报",
+                ScheduledTaskType.AShareClose => "A股每日收盘简报",
+                _ => schedule.ChatTitle
+            }
+            : schedule.Name.Trim();
+        schedule.Message = schedule.Message?.Trim() ?? "";
+        schedule.TopCount = Math.Clamp(schedule.TopCount, 0, 10);
+        schedule.ResearchWatchCount = schedule.ResearchWatchCount >= 15 ? 15 : 10;
         var index = _profile.Schedules.FindIndex(x => x.Id == schedule.Id);
         if (index < 0) _profile.Schedules.Add(schedule); else _profile.Schedules[index] = schedule;
         _store.SaveAccount(_profile);
@@ -1034,6 +1227,13 @@ internal sealed class AccountRuntime : IAsyncDisposable
         EnsureOnline();
         if (_profile is null || _intervalChatAutomation is null)
             throw new InvalidOperationException("账户间隔分析服务尚未加载");
+        rule.Targets = TelegramDeliveryTargets.Normalize(
+            rule.Targets, rule.TargetChatId, rule.TargetChatKind, rule.TargetChatTitle);
+        if (rule.Targets.Count == 0) throw new ArgumentException("请至少选择一个发送目标");
+        var firstTarget = rule.Targets[0];
+        rule.TargetChatId = firstTarget.Id;
+        rule.TargetChatKind = firstTarget.Kind;
+        rule.TargetChatTitle = firstTarget.Title;
         var index = _profile.IntervalChatRules.FindIndex(x => x.Id == rule.Id);
         if (index < 0) _profile.IntervalChatRules.Add(rule); else _profile.IntervalChatRules[index] = rule;
         _store.SaveAccount(_profile);
