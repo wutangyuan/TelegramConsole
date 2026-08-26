@@ -43,6 +43,7 @@ OFFICIAL_EVENT_SOURCES = (
 )
 PAGE_SIZE = 100
 MAX_WORKERS = 4
+HTTP_ATTEMPTS = 4
 CACHE_PATH = Path(tempfile.gettempdir()) / "a-share-open-close-market-cache-v1.json"
 
 
@@ -111,20 +112,25 @@ def request_bytes(url: str, timeout: float, proxy: str | None, referer: str) -> 
         headers={"Accept": "*/*", "User-Agent": "a-share-open-close/1.0", "Referer": referer},
     )
     last_error: Exception | None = None
-    for attempt in range(3):
+    source = urllib.parse.urlparse(url).netloc or url
+    for attempt in range(HTTP_ATTEMPTS):
         try:
             with make_opener(proxy).open(request, timeout=timeout) as response:
                 return response.read()
         except urllib.error.HTTPError as exc:
             last_error = exc
-            if exc.code not in (429, 456, 503) or attempt == 2:
+            retryable = exc.code in (408, 425, 429, 456) or 500 <= exc.code <= 599
+            if not retryable or attempt == HTTP_ATTEMPTS - 1:
                 break
         except (urllib.error.URLError, TimeoutError, OSError) as exc:
             last_error = exc
-            if attempt == 2:
+            if attempt == HTTP_ATTEMPTS - 1:
                 break
         time.sleep(1.5 * (attempt + 1))
-    raise ReportError("source_unavailable", f"行情源请求失败: {last_error}") from last_error
+    raise ReportError(
+        "source_unavailable",
+        f"行情源请求失败（{source}，已重试 {HTTP_ATTEMPTS} 次）: {last_error}",
+    ) from last_error
 
 
 def finite_number(value: Any) -> float | None:
