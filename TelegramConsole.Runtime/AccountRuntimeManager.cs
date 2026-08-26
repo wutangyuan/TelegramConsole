@@ -894,8 +894,7 @@ internal sealed class AccountRuntime : IAsyncDisposable
     {
         EnsureOnline();
         if (messageId <= 0) throw new ArgumentException("消息 ID 无效");
-        if (string.IsNullOrWhiteSpace(emoji)) throw new ArgumentException("请选择回应表情");
-        return _telegram!.SendReactionAsync(dialog, messageId, emoji.Trim());
+        return _telegram!.SendReactionAsync(dialog, messageId, emoji?.Trim() ?? "");
     }
 
     public Task<string> DownloadMediaAsync(DialogItem dialog, int messageId)

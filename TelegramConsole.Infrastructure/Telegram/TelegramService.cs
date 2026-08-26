@@ -627,20 +627,21 @@ public sealed class TelegramService : ITelegramService
     public async Task SendReactionAsync(DialogItem dialog, int messageId, string emoji)
     {
         EnsureLogin();
-        if (messageId <= 0 || string.IsNullOrWhiteSpace(emoji)) return;
-        var symbol = emoji.Trim();
+        if (messageId <= 0) return;
+        var symbol = emoji?.Trim() ?? "";
+        var action = string.IsNullOrEmpty(symbol) ? "清除回应" : $"添加回应 {symbol}";
         try
         {
             await _client!.Messages_SendReaction(
                 ResolvePeer(dialog.Id, dialog.Kind), messageId,
-                [new ReactionEmoji { emoticon = symbol }], add_to_recent: true);
-            _logger.Info("Telegram.Reaction", $"已添加回应 {symbol}：{dialog.Kind}/{dialog.Id}/{messageId}");
+                ReactionsFor(symbol)!, add_to_recent: !string.IsNullOrEmpty(symbol));
+            _logger.Info("Telegram.Reaction", $"已{action}：{dialog.Kind}/{dialog.Id}/{messageId}");
         }
         catch (RpcException ex) when (HasTelegramError(ex, "MESSAGE_NOT_MODIFIED"))
         {
             // Telegram returns MESSAGE_NOT_MODIFIED when this exact reaction is already selected.
             // Treat the idempotent request as success instead of surfacing a server failure.
-            _logger.Info("Telegram.Reaction", $"回应 {symbol} 已存在：{dialog.Kind}/{dialog.Id}/{messageId}");
+            _logger.Info("Telegram.Reaction", $"{action}的状态未变化：{dialog.Kind}/{dialog.Id}/{messageId}");
         }
         catch (RpcException ex)
         {
@@ -649,12 +650,12 @@ public sealed class TelegramService : ITelegramService
             {
                 _logger.Info(
                     "Telegram.Reaction",
-                    $"已使用当前账号身份添加回应 {symbol}：{dialog.Kind}/{dialog.Id}/{messageId}");
+                    $"已使用当前账号身份{action}：{dialog.Kind}/{dialog.Id}/{messageId}");
                 return;
             }
             _logger.Warning(
                 "Telegram.Reaction",
-                $"添加回应失败：{dialog.Kind}/{dialog.Id}/{messageId}，回应 {symbol}，Telegram 返回 {ex.Message}",
+                $"{action}失败：{dialog.Kind}/{dialog.Id}/{messageId}，Telegram 返回 {ex.Message}",
                 ex);
             throw new InvalidOperationException(FormatReactionError(ex), ex);
         }
@@ -691,7 +692,7 @@ public sealed class TelegramService : ITelegramService
             {
                 await _client.Messages_SendReaction(
                     target, messageId,
-                    [new ReactionEmoji { emoticon = symbol }], add_to_recent: true);
+                    ReactionsFor(symbol)!, add_to_recent: !string.IsNullOrEmpty(symbol));
                 return true;
             }
             catch (RpcException retryException) when (HasTelegramError(retryException, "MESSAGE_NOT_MODIFIED"))
@@ -733,6 +734,9 @@ public sealed class TelegramService : ITelegramService
         PeerChannel channel => ResolvePeer(channel.channel_id, "Channel"),
         _ => null
     };
+
+    private static Reaction[]? ReactionsFor(string symbol) =>
+        string.IsNullOrEmpty(symbol) ? null : [new ReactionEmoji { emoticon = symbol }];
 
     private static bool HasTelegramError(Exception exception, string code) =>
         exception.Message.Contains(code, StringComparison.OrdinalIgnoreCase);
