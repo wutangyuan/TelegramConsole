@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <title>TelegramConsole NAS</title>
-  <link rel="stylesheet" href="/styles.css?v=20260826-manual-latest-market">
+  <link rel="stylesheet" href="/styles.css?v=20260826-intraday-market">
 </head>
 <body>
   <header class="topbar">
@@ -348,7 +348,7 @@
     <form id="scheduleForm" method="dialog">
       <input id="taskScheduleId" type="hidden">
       <div class="dialog-head"><h2 id="scheduleDialogTitle">新建定时任务</h2><button type="button" class="icon-button close-dialog">×</button></div>
-      <p class="hint">盘前分析会在开盘前使用上一交易日 A 股收盘、最新隔夜美股、板块线索、今日事件与公开券商研报生成情景判断，不等待 09:30 行情；收盘复盘自动执行仍严格校验当天交易日。</p>
+      <p class="hint">盘前分析在开盘前使用上一交易日 A 股收盘、最新隔夜美股、板块线索、今日事件与公开券商研报生成情景判断；若执行时当天已经开盘，会自动改为盘中分析并在正文说明切换缘由；若当日已经收盘，则改为当日收盘复盘。周末和休市日仍会跳过。</p>
       <div class="form-grid">
         <label>账户<select id="taskAccount" required></select></label>
         <label>任务类型<select id="taskType" name="taskType"><option value="StaticMessage">固定消息</option><option value="AShareOpen">A股每日盘前分析</option><option value="AShareClose">A股每日收盘复盘</option></select></label>
@@ -437,6 +437,6 @@
   </dialog>
 
   <div id="toast" class="toast"></div>
-  <script src="/app.js?v=20260826-manual-latest-market"></script>
+  <script src="/app.js?v=20260826-intraday-market"></script>
 </body>
 </html>
