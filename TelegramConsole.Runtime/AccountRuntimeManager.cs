@@ -1190,7 +1190,7 @@ internal sealed class AccountRuntime : IAsyncDisposable
         schedule.Name = string.IsNullOrWhiteSpace(schedule.Name)
             ? schedule.TaskType switch
             {
-                ScheduledTaskType.AShareOpen => "A股每日开盘简报",
+                ScheduledTaskType.AShareOpen => "A股每日盘前分析",
                 ScheduledTaskType.AShareClose => "A股每日收盘简报",
                 _ => schedule.ChatTitle
             }

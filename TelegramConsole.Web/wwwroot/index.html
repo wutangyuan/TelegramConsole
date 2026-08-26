@@ -66,7 +66,7 @@
       </section>
 
       <section id="schedulesPage" class="page">
-        <div class="page-title"><div><h1>定时任务</h1><p>NAS 后台 Quartz 自动生成并投递固定消息、A 股开盘简报或收盘复盘；后续任务类型可继续扩展。</p></div><button id="newScheduleButton" class="primary">＋ 新建任务</button></div>
+        <div class="page-title"><div><h1>定时任务</h1><p>NAS 后台 Quartz 自动生成并投递固定消息、A 股盘前分析或收盘复盘；后续任务类型可继续扩展。</p></div><button id="newScheduleButton" class="primary">＋ 新建任务</button></div>
         <div class="toolbar"><label>账户<select id="scheduleAccount"></select></label><button id="refreshSchedulesButton" class="secondary">刷新任务</button></div>
         <div class="panel table-wrap"><table><thead><tr><th>账户</th><th>任务</th><th>状态</th><th>投递到</th><th>周期</th><th>时间</th><th>最近执行</th><th>执行结果</th><th>操作</th></tr></thead><tbody id="scheduleRows"><tr><td colspan="9" class="muted">正在加载全部任务</td></tr></tbody></table></div>
       </section>
@@ -344,10 +344,10 @@
     <form id="scheduleForm" method="dialog">
       <input id="taskScheduleId" type="hidden">
       <div class="dialog-head"><h2 id="scheduleDialogTitle">新建定时任务</h2><button type="button" class="icon-button close-dialog">×</button></div>
-      <p class="hint">行情任务生成多源早盘/收盘研报；自动到点执行会严格校验当天交易日，休市或数据尚未更新时跳过；“立即执行”允许使用最近可用交易日，并在结果与消息中明确标注。</p>
+      <p class="hint">盘前分析会在开盘前使用上一交易日 A 股收盘、最新隔夜美股、板块线索、今日事件与公开券商研报生成情景判断，不等待 09:30 行情；收盘复盘自动执行仍严格校验当天交易日。</p>
       <div class="form-grid">
         <label>账户<select id="taskAccount" required></select></label>
-        <label>任务类型<select id="taskType" name="taskType"><option value="StaticMessage">固定消息</option><option value="AShareOpen">A股每日开盘简报</option><option value="AShareClose">A股每日收盘复盘</option></select></label>
+        <label>任务类型<select id="taskType" name="taskType"><option value="StaticMessage">固定消息</option><option value="AShareOpen">A股每日盘前分析</option><option value="AShareClose">A股每日收盘复盘</option></select></label>
         <label class="wide">任务名称<input id="taskName" name="name" maxlength="80" placeholder="例如：工作日 A 股收盘复盘"></label>
         <label>Telegram 投递目标（可多选）<select id="taskDialog" multiple data-searchable data-search-placeholder="搜索目标会话" data-empty-text="不发送到 Telegram"><option value="">不发送到 Telegram</option></select></label>
         <label class="wide">邮件投递地址<textarea id="taskDeliveryEmail" name="deliveryEmail" rows="3" placeholder="例如：a@example.com; b@example.com 或每行填写一个邮箱"></textarea><span class="muted-inline">多个邮箱可使用英文逗号“,”、中文逗号“，”、英文分号“;”、中文分号“；”或换行分隔。系统会自动去重并逐个单独发送，最多 50 个。</span></label>
@@ -366,7 +366,7 @@
           </div>
         </fieldset>
         <label id="taskTopCountField" hidden>涨跌排行数量<select id="taskTopCount" name="topCount"><option value="3">前 3 名</option><option value="5" selected>前 5 名</option><option value="10">前 10 名</option></select></label>
-        <label id="taskResearchWatchCountField" hidden>今日关注标的数量<select id="taskResearchWatchCount" name="researchWatchCount"><option value="10" selected>10 只</option><option value="15">15 只</option></select><span class="muted-inline">按近期公开券商研报关注度排序，保留券商、评级和报告日期；仅作研报索引，不构成投资建议。</span></label>
+        <label id="taskResearchWatchCountField" hidden>盘前关注候选数量<select id="taskResearchWatchCount" name="researchWatchCount"><option value="10" selected>10 只</option><option value="15">15 只</option></select><span class="muted-inline">按近期公开券商研报关注度排序，展示入选依据并保留券商、评级和报告日期；属于观察清单，不是确定性荐股或买入建议。</span></label>
         <label id="taskMessageField" class="wide">消息内容<input id="taskMessage" name="message" value="今日签到"></label>
         <label id="taskConfirmationTargetField" class="wide">Telegram 完成通知（可多选）<select id="taskConfirmationTarget" multiple data-searchable data-search-placeholder="搜索通知目标" data-empty-text="不发送 Telegram 完成通知"><option value="">不发送 Telegram 完成通知</option></select></label>
         <label id="taskConfirmationEmailField" class="wide">完成通知邮箱<textarea name="confirmationEmail" rows="2" placeholder="多个邮箱用逗号、分号或换行分隔；留空表示不发送"></textarea><span class="muted-inline">支持英文/中文逗号、分号和换行分隔，自动去重并单独发送。</span></label>

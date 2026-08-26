@@ -35,6 +35,7 @@ FRED_CSV_URL = "https://fred.stlouisfed.org/graph/fredgraph.csv"
 EASTMONEY_REPORT_URL = "https://reportapi.eastmoney.com/report/list"
 EASTMONEY_SECTOR_URL = "https://82.push2.eastmoney.com/webguest/api/qt/clist/get"
 NBS_PREVIEW_URL = "https://www.stats.gov.cn/fbyg/"
+SZSE_CALENDAR_URL = "https://investor.szse.cn/English/services/trading/calendar/index.html"
 OFFICIAL_EVENT_SOURCES = (
     ("中国人民银行", "https://www.pbc.gov.cn/"),
     ("中国证监会", "https://www.csrc.gov.cn/csrc/c100119/common_list.shtml"),
@@ -59,6 +60,10 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--output", help="将结果写入文件；省略时输出到 stdout")
     parser.add_argument("--pretty", action="store_true")
     parser.add_argument("--date", help="要求数据属于该交易日（YYYY-MM-DD）")
+    parser.add_argument(
+        "--premarket-date",
+        help="生成该日期的盘前分析（YYYY-MM-DD）；A 股部分使用最近交易日收盘数据，不等待当日开盘",
+    )
     parser.add_argument("--top", type=int, default=5)
     parser.add_argument("--research-top", type=int, help="券商研报关注标的数量；默认与 --top 相同")
     parser.add_argument("--timeout", type=float, default=12.0)
@@ -74,11 +79,16 @@ def parse_args() -> argparse.Namespace:
         parser.error("--timeout must be positive")
     if args.cache_ttl < 0:
         parser.error("--cache-ttl cannot be negative")
-    if args.date:
-        try:
-            dt.date.fromisoformat(args.date)
-        except ValueError:
-            parser.error("--date must use YYYY-MM-DD")
+    if args.date and args.premarket_date:
+        parser.error("--date and --premarket-date cannot be used together")
+    if args.premarket_date and args.mode != "open":
+        parser.error("--premarket-date is only valid for open mode")
+    for argument_name, value in (("--date", args.date), ("--premarket-date", args.premarket_date)):
+        if value:
+            try:
+                dt.date.fromisoformat(value)
+            except ValueError:
+                parser.error(f"{argument_name} must use YYYY-MM-DD")
     return args
 
 
@@ -172,6 +182,47 @@ def decode_web_text(raw: bytes) -> str:
         except UnicodeDecodeError:
             continue
     return raw.decode("utf-8", errors="replace")
+
+
+def fetch_szse_holidays(year: int, timeout: float, proxy: str | None) -> set[dt.date]:
+    raw = request_bytes(SZSE_CALENDAR_URL, timeout, proxy, "https://investor.szse.cn/English/")
+    text = decode_web_text(raw)
+    text = html.unescape(re.sub(r"<[^>]+>", " ", text))
+    text = re.sub(r"\s+", " ", text)
+    year_match = re.search(r"Holiday Schedule\s*\(\s*((?:\d\s*){4})\)", text, re.IGNORECASE)
+    calendar_year = int(re.sub(r"\s+", "", year_match.group(1))) if year_match else None
+    if calendar_year != year:
+        raise ReportError("calendar_unavailable", f"深交所交易日历尚未提供 {year} 年休市安排")
+
+    months = {
+        name.lower(): number for number, name in enumerate(
+            ("", "January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December")
+        ) if name
+    }
+    month_pattern = "|".join(name.title() for name in months)
+    ordinal = r"\s*(?:st|nd|rd|th)?"
+    holidays: set[dt.date] = set()
+    range_pattern = re.compile(
+        rf"close\s+from\s+({month_pattern})\s+(\d{{1,2}}){ordinal}[^.]*?\s+to\s+"
+        rf"(?:({month_pattern})\s+)?(\d{{1,2}}){ordinal}",
+        re.IGNORECASE,
+    )
+    for match in range_pattern.finditer(text):
+        start_month = months[match.group(1).lower()]
+        end_month = months[(match.group(3) or match.group(1)).lower()]
+        current = dt.date(year, start_month, int(match.group(2)))
+        end = dt.date(year, end_month, int(match.group(4)))
+        while current <= end:
+            holidays.add(current)
+            current += dt.timedelta(days=1)
+    single_pattern = re.compile(
+        rf"close\s+on\s+({month_pattern})\s+(\d{{1,2}}){ordinal}", re.IGNORECASE
+    )
+    for match in single_pattern.finditer(text):
+        holidays.add(dt.date(year, months[match.group(1).lower()], int(match.group(2))))
+    if not holidays:
+        raise ReportError("calendar_unavailable", f"无法解析深交所 {year} 年休市安排")
+    return holidays
 
 
 def fetch_fred_us_market(timeout: float, proxy: str | None, end_date: dt.date) -> dict[str, Any]:
@@ -706,6 +757,71 @@ def build_market_features(
     return features
 
 
+def build_premarket_outlook(
+    breadth: dict[str, Any],
+    overnight_us: dict[str, Any] | None,
+    sectors: dict[str, Any] | None,
+) -> dict[str, list[str]]:
+    """Build conditional premarket observations without pretending to predict a certain outcome."""
+    signals: list[str] = []
+    scenarios: list[str] = []
+    risks: list[str] = []
+
+    us_equity = [] if not overnight_us else [
+        item for item in overnight_us.get("items", []) if item.get("series_id") != "VIXCLS"
+    ]
+    us_changes = [finite_number(item.get("change_pct")) for item in us_equity]
+    us_changes = [value for value in us_changes if value is not None]
+    positive_us = sum(1 for value in us_changes if value > 0)
+    negative_us = sum(1 for value in us_changes if value < 0)
+    if us_changes:
+        if positive_us == len(us_changes):
+            signals.append("隔夜美股主要指数普涨，外盘风险偏好对 A 股开盘情绪偏正面。")
+        elif negative_us == len(us_changes):
+            signals.append("隔夜美股主要指数普跌，A 股开盘需防范外盘风险偏好传导。")
+        else:
+            signals.append("隔夜美股主要指数分化，A 股更可能由国内事件与行业线索主导。")
+
+    vix = None if not overnight_us else next(
+        (item for item in overnight_us.get("items", []) if item.get("series_id") == "VIXCLS"), None
+    )
+    vix_change = None if not vix else finite_number(vix.get("change_pct"))
+    if vix_change is not None:
+        signals.append(
+            f"VIX 隔夜{'上升' if vix_change > 0 else '回落'} {abs(vix_change):.2f}%，"
+            f"{'波动风险升温' if vix_change > 0 else '短线避险压力缓和'}。"
+        )
+
+    ratio = finite_number(breadth.get("advance_decline_ratio"))
+    if ratio is not None:
+        if ratio >= 1.35:
+            signals.append("上一交易日 A 股市场宽度偏强，盘前可观察强势方向是否延续。")
+        elif ratio <= 0.75:
+            signals.append("上一交易日 A 股市场宽度偏弱，盘前应优先观察止跌确认而非追高。")
+        else:
+            signals.append("上一交易日 A 股涨跌分布相对均衡，盘前暂无单边宽度优势。")
+
+    leaders = [] if not sectors else sectors.get("leaders", [])[:3]
+    if leaders:
+        signals.append("上一交易日强势行业线索：" + "、".join(item["name"] for item in leaders) + "。")
+
+    external_bias = positive_us - negative_us
+    if external_bias > 0 and (ratio is None or ratio >= 0.9):
+        scenarios.append("基准情景：开盘情绪偏稳或偏强；若量价同步，可关注强势板块中的承接。")
+    elif external_bias < 0 or (ratio is not None and ratio < 0.75):
+        scenarios.append("基准情景：开盘可能承压；若指数低开，应等待抛压收敛和成交确认。")
+    else:
+        scenarios.append("基准情景：指数或延续震荡分化，事件驱动与业绩线索的相对强弱更重要。")
+    scenarios.append("验证条件：集合竞价与开盘后成交额、主要指数方向、板块扩散度需相互印证。")
+    risks.extend(
+        [
+            "盘前判断基于公开的上一交易日和隔夜数据，突发政策、公告与海外事件可能使情景失效。",
+            "关注候选来自公开券商研报索引，不等同于买入评级复核，更不代表确定收益。",
+        ]
+    )
+    return {"signals": signals, "scenarios": scenarios, "risks": risks}
+
+
 def build_report(
     mode: str,
     indices_raw: list[dict[str, Any]],
@@ -713,19 +829,24 @@ def build_report(
     top: int,
     research_top: int | None = None,
     enrichments: dict[str, Any] | None = None,
+    report_date: dt.date | None = None,
 ) -> dict[str, Any]:
     enrichments = enrichments or {}
     now = dt.datetime.now(CHINA_TZ)
     as_of = max(row["quote_time"] for row in indices_raw)
-    moves = [move for row in stocks_raw if (move := build_stock_move(row, mode)) is not None]
+    is_premarket = mode == "open" and report_date is not None
+    source_mode = "close" if is_premarket else mode
+    moves = [move for row in stocks_raw if (move := build_stock_move(row, source_mode)) is not None]
     advancing = sum(1 for move in moves if move["change_pct"] > 0.005)
     declining = sum(1 for move in moves if move["change_pct"] < -0.005)
     unchanged = len(moves) - advancing - declining
     ranked = sorted(moves, key=lambda item: item["change_pct"], reverse=True)
-    amount = sum(finite_number(row.get("amount")) or 0 for row in stocks_raw) if mode == "close" else None
+    amount = sum(finite_number(row.get("amount")) or 0 for row in stocks_raw) if source_mode == "close" else None
     ratio = None if declining == 0 else advancing / declining
     snapshot_at = (
-        dt.datetime.combine(as_of.date(), dt.time(9, 30), tzinfo=CHINA_TZ)
+        now
+        if is_premarket
+        else dt.datetime.combine(as_of.date(), dt.time(9, 30), tzinfo=CHINA_TZ)
         if mode == "open"
         else as_of
     )
@@ -749,12 +870,16 @@ def build_report(
         "ok": True,
         "market": "A-share",
         "mode": mode,
+        "analysis_type": "premarket" if is_premarket else mode,
+        "report_date": (report_date or as_of.date()).isoformat(),
         "session_date": as_of.date().isoformat(),
         "snapshot_at": snapshot_at.isoformat(timespec="seconds"),
         "as_of": as_of.isoformat(timespec="seconds"),
         "generated_at": now.isoformat(timespec="seconds"),
-        "data_status": "current_session" if as_of.date() == now.date() else "latest_available",
-        "indices": [build_index(row, mode) for row in indices_raw],
+        "data_status": "premarket_previous_session" if is_premarket else (
+            "current_session" if as_of.date() == now.date() else "latest_available"
+        ),
+        "indices": [build_index(row, source_mode) for row in indices_raw],
         "breadth": breadth,
         "turnover": None if amount is None else {
             "amount_cny": round(amount, 2),
@@ -764,11 +889,12 @@ def build_report(
         "laggards": list(reversed(ranked[-top:])) if top else [],
         "overnight_us": overnight_us,
         "market_features": build_market_features(breadth, overnight_us, sectors),
+        "premarket_outlook": build_premarket_outlook(breadth, overnight_us, sectors) if is_premarket else None,
         "sector_moves": sectors,
         "today_events": enrichments.get("official_events") or [],
         "research_watch": research_watch,
         "research_watch_limit": research_limit,
-        "research_watch_note": "最近 10 日公开券商研报关注度，仅作信息索引，不代表本程序推荐。",
+        "research_watch_note": "最近 10 日公开券商研报关注度，仅作盘前候选与原文索引，不代表本程序推荐或买入建议。",
         "source_status": enrichments.get("source_status", []),
         "source": {
             "providers": [
@@ -777,9 +903,11 @@ def build_report(
                 "FRED/圣路易斯联储（美股与VIX）",
                 "东方财富（板块行情与券商研报聚合）",
                 "统计局/央行/证监会/交易所（官方信息）",
+                "深交所（交易日历）",
             ],
             "indices_endpoint": TENCENT_INDEX_URL,
             "stocks_endpoint": f"{SINA_BASE_URL}/{SINA_LIST_PATH}",
+            "trading_calendar_endpoint": SZSE_CALENDAR_URL,
             "is_official_exchange_feed": False,
         },
         "disclaimer": "行情与研报索引仅供信息参考，不构成投资建议；请核对原始来源并自行承担决策风险。",
@@ -797,12 +925,14 @@ def short_text(value: Any, length: int = 42) -> str:
 
 def render_text(report: dict[str, Any]) -> str:
     is_open = report["mode"] == "open"
-    label = "早盘分析" if is_open else "收盘复盘"
-    session = dt.date.fromisoformat(report["session_date"])
-    weekday = "一二三四五六日"[session.weekday()]
+    is_premarket = report.get("analysis_type") == "premarket"
+    label = "盘前分析" if is_premarket else "早盘分析" if is_open else "收盘复盘"
+    report_day = dt.date.fromisoformat(report.get("report_date") or report["session_date"])
+    source_day = dt.date.fromisoformat(report["session_date"])
+    weekday = "一二三四五六日"[report_day.weekday()]
     lines = [
         f"📊【A股·{label}】",
-        f"📅 {session.year}年{session.month}月{session.day}日 周{weekday}",
+        f"📅 {report_day.year}年{report_day.month}月{report_day.day}日 周{weekday}",
         "━━━━━━━━━━━━━━",
     ]
 
@@ -815,15 +945,22 @@ def render_text(report: dict[str, Any]) -> str:
             lines.append(f"• {item['name']}：{value_text}（{sign(item.get('change_pct'))}）")
     else:
         lines.append("• 隔夜美股数据源暂不可用，本节不填入推测数据。")
-    if report.get("market_features"):
+    if report.get("market_features") and not is_premarket:
         lines.append("【市场特征】")
         lines.extend(f"• {feature}" for feature in report["market_features"])
+
+    if is_premarket:
+        outlook = report.get("premarket_outlook") or {}
+        lines.extend(["", "二、盘前情景研判", "【已知信号】"])
+        lines.extend(f"• {item}" for item in outlook.get("signals", []))
+        lines.append("【情景与验证】")
+        lines.extend(f"• {item}" for item in outlook.get("scenarios", []))
 
     lines.extend(
         [
             "",
-            f"二、A股{label}",
-            "【主要指数】",
+            (f"三、上一交易日 A 股复盘（{source_day.isoformat()} 收盘）" if is_premarket else f"二、A股{label}"),
+            "【主要指数收盘】" if is_premarket else "【主要指数】",
         ]
     )
     for item in report["indices"]:
@@ -844,16 +981,16 @@ def render_text(report: dict[str, Any]) -> str:
     if sectors:
         lines.extend(
             [
-                "🔥 领涨板块：" + "；".join(f"{item['name']} {sign(item.get('change_pct'))}" for item in sectors.get("leaders", [])),
-                "❄️ 领跌板块：" + "；".join(f"{item['name']} {sign(item.get('change_pct'))}" for item in sectors.get("laggards", [])),
+                ("🔥 上一交易日领涨板块：" if is_premarket else "🔥 领涨板块：") + "；".join(f"{item['name']} {sign(item.get('change_pct'))}" for item in sectors.get("leaders", [])),
+                ("❄️ 上一交易日领跌板块：" if is_premarket else "❄️ 领跌板块：") + "；".join(f"{item['name']} {sign(item.get('change_pct'))}" for item in sectors.get("laggards", [])),
             ]
         )
     lines.extend(
         [
-            "📈 个股涨幅靠前：" + "；".join(f"{item['name']} {sign(item['change_pct'])}" for item in report["leaders"]),
-            "📉 个股跌幅靠前：" + "；".join(f"{item['name']} {sign(item['change_pct'])}" for item in report["laggards"]),
+            ("📈 上一交易日个股涨幅靠前：" if is_premarket else "📈 个股涨幅靠前：") + "；".join(f"{item['name']} {sign(item['change_pct'])}" for item in report["leaders"]),
+            ("📉 上一交易日个股跌幅靠前：" if is_premarket else "📉 个股跌幅靠前：") + "；".join(f"{item['name']} {sign(item['change_pct'])}" for item in report["laggards"]),
             "",
-            "三、今日关注事件",
+            "四、今日关注事件" if is_premarket else "三、今日关注事件",
         ]
     )
     events = report.get("today_events") or []
@@ -865,7 +1002,7 @@ def render_text(report: dict[str, Any]) -> str:
         ]
         or ["• 官方公开信息源暂未提取到有效事项。"]
     )
-    lines.extend(["", "四、今日关注标的（券商研报索引）"])
+    lines.extend(["", "五、盘前关注候选（券商研报索引，非买入建议）" if is_premarket else "四、今日关注标的（券商研报索引）"])
     research = report.get("research_watch") or []
     if research:
         for index, item in enumerate(research, 1):
@@ -875,7 +1012,7 @@ def render_text(report: dict[str, Any]) -> str:
                 f"{index}. {item['name']}（{item['code']}，{pct}）— {organisations} / "
                 f"{item.get('rating') or '未评级'} / {str(item.get('published_at') or '')[:10]}"
             )
-            lines.append(f"   {short_text(item.get('title'), 52)}")
+            lines.append(f"   入选依据：{short_text(item.get('title'), 52)}；近 10 日收录 {item.get('report_count', 1)} 篇公开研报。")
     else:
         lines.append("• 近期公开券商研报数据暂不可用。")
     lines.extend(
@@ -888,9 +1025,15 @@ def render_text(report: dict[str, Any]) -> str:
     unavailable = [item["provider"] for item in report.get("source_status", []) if item.get("status") != "ok"]
     if unavailable:
         lines.append("暂不可用模块：" + "、".join(unavailable))
+    if is_premarket:
+        lines.append("风险条件：" + "；".join((report.get("premarket_outlook") or {}).get("risks", [])))
     lines.extend(
         [
-            f"数据时点：{report['as_of']}（{'当日行情' if report['data_status'] == 'current_session' else '最近可用行情'}）",
+            (
+                f"数据时点：A 股基准为 {report['as_of']}（上一交易日收盘）；报告日为 {report_day.isoformat()}，不等待当日开盘行情。"
+                if is_premarket
+                else f"数据时点：{report['as_of']}（{'当日行情' if report['data_status'] == 'current_session' else '最近可用行情'}）"
+            ),
             report["disclaimer"],
         ]
     )
@@ -928,6 +1071,7 @@ def render_mover_rows(items: list[dict[str, Any]]) -> str:
 
 
 def render_enrichment_html(report: dict[str, Any]) -> str:
+    is_premarket = report.get("analysis_type") == "premarket"
     overnight = report.get("overnight_us") or {}
     us_cards = "".join(
         f'<article class="index-card {movement_class(finite_number(item.get("change_pct")))}">'
@@ -936,7 +1080,13 @@ def render_enrichment_html(report: dict[str, Any]) -> str:
         f'<div class="index-change">{html_pct(finite_number(item.get("change_pct")))}</div></article>'
         for item in overnight.get("items", [])
     ) or '<p class="empty">隔夜美股数据源暂不可用。</p>'
-    features = "".join(f'<li>{html.escape(str(item))}</li>' for item in report.get("market_features", []))
+    outlook = report.get("premarket_outlook") or {}
+    feature_items = (
+        [*outlook.get("signals", []), *outlook.get("scenarios", [])]
+        if is_premarket
+        else report.get("market_features", [])
+    )
+    features = "".join(f'<li>{html.escape(str(item))}</li>' for item in feature_items)
     events = "".join(
         f'<li><a href="{html.escape(str(item.get("url") or "#"), quote=True)}" target="_blank" rel="noreferrer">'
         f'{html.escape(str(item.get("title") or ""))}</a><small>{html.escape(str(item.get("date") or ""))} '
@@ -950,7 +1100,7 @@ def render_enrichment_html(report: dict[str, Any]) -> str:
         f'<p>{html.escape(str(item.get("title") or ""))}</p>'
         f'<footer>{html.escape("、".join(item.get("organisations") or [str(item.get("organisation") or "")]))} · '
         f'{html.escape(str(item.get("rating") or "未评级"))} · '
-        f'{html.escape(str(item.get("published_at") or "")[:10])}</footer></article>'
+        f'{html.escape(str(item.get("published_at") or "")[:10])} · 近 10 日 {int(item.get("report_count") or 1)} 篇</footer></article>'
         for item in report.get("research_watch", [])
     ) or '<p class="empty">近期公开券商研报数据暂不可用。</p>'
     sectors = report.get("sector_moves") or {}
@@ -965,7 +1115,7 @@ def render_enrichment_html(report: dict[str, Any]) -> str:
         )
     return f'''
     <section class="section">
-      <div class="section-title"><h2>隔夜美股复盘</h2><span class="hint">{html.escape(str(overnight.get("source") or "数据源暂不可用"))} · {html.escape(str(overnight.get("as_of") or ""))}</span></div>
+      <div class="section-title"><h2>隔夜美股复盘{'与盘前情景' if is_premarket else ''}</h2><span class="hint">{html.escape(str(overnight.get("source") or "数据源暂不可用"))} · {html.escape(str(overnight.get("as_of") or ""))}</span></div>
       <div class="indices us-indices">{us_cards}</div>
       <ul class="feature-list">{features}</ul>
     </section>
@@ -975,14 +1125,18 @@ def render_enrichment_html(report: dict[str, Any]) -> str:
     </section>
     <section class="section two-columns">
       <div><div class="section-title"><h2>今日关注事件</h2><span class="hint">官方公开信息</span></div><ul class="event-list">{events}</ul></div>
-      <div><div class="section-title"><h2>今日关注标的（券商研报索引）</h2><span class="hint">非荐股</span></div><div class="research-grid">{research}</div></div>
+      <div><div class="section-title"><h2>{'盘前关注候选' if is_premarket else '今日关注标的'}（券商研报索引）</h2><span class="hint">非买入建议</span></div><div class="research-grid">{research}</div></div>
     </section>'''
 
 
 def render_html(report: dict[str, Any]) -> str:
     is_open = report["mode"] == "open"
-    mode_label = "每日开盘" if is_open else "每日收盘"
-    status_label = "当日行情" if report["data_status"] == "current_session" else "最近交易日"
+    is_premarket = report.get("analysis_type") == "premarket"
+    mode_label = "每日盘前分析" if is_premarket else "每日开盘" if is_open else "每日收盘"
+    status_label = "上一交易日收盘基准" if is_premarket else (
+        "当日行情" if report["data_status"] == "current_session" else "最近交易日"
+    )
+    display_date = report.get("report_date") or report["session_date"]
     breadth = report["breadth"]
     total = max(1, breadth["advancing"] + breadth["declining"] + breadth["unchanged"])
     up_width = breadth["advancing"] / total * 100
@@ -1003,7 +1157,9 @@ def render_html(report: dict[str, Any]) -> str:
         )
 
     snapshot_note = (
-        f'开盘快照 {html.escape(report["snapshot_at"])} · 行情源截至 {html.escape(report["as_of"])}'
+        f'报告日 {html.escape(display_date)} · A 股基准为 {html.escape(report["session_date"])} 收盘'
+        if is_premarket
+        else f'开盘快照 {html.escape(report["snapshot_at"])} · 行情源截至 {html.escape(report["as_of"])}'
         if is_open
         else f'行情源截至 {html.escape(report["as_of"])}'
     )
@@ -1014,7 +1170,7 @@ def render_html(report: dict[str, Any]) -> str:
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
-  <title>A股{mode_label}简报 · {html.escape(report["session_date"])}</title>
+  <title>A股{mode_label} · {html.escape(display_date)}</title>
   <style>
     :root{{--up:#d93025;--down:#078a55;--flat:#64748b;--ink:#12213a;--muted:#6b7890;--line:#e5eaf2;--paper:#fff;--bg:#f1f4f9}}
     *{{box-sizing:border-box}} body{{margin:0;background:var(--bg);color:var(--ink);font-family:"Microsoft YaHei","PingFang SC",system-ui,sans-serif}}
@@ -1046,15 +1202,15 @@ def render_html(report: dict[str, Any]) -> str:
   <main class="page">
     <header class="hero">
       <div class="eyebrow">A-SHARE MARKET BRIEF</div>
-      <h1>A股{mode_label}简报</h1>
-      <div class="hero-meta"><span class="badge">{html.escape(report["session_date"])}</span><span class="badge">{status_label}</span><span>{snapshot_note}</span></div>
+      <h1>A股{mode_label}</h1>
+      <div class="hero-meta"><span class="badge">{html.escape(display_date)}</span><span class="badge">{status_label}</span><span>{snapshot_note}</span></div>
     </header>
     <section class="section">
-      <div class="section-title"><h2>主要指数</h2><span class="hint">红涨绿跌</span></div>
+      <div class="section-title"><h2>{'上一交易日主要指数' if is_premarket else '主要指数'}</h2><span class="hint">红涨绿跌</span></div>
       <div class="indices">{''.join(index_cards)}</div>
     </section>
     <section class="section">
-      <div class="section-title"><h2>市场宽度</h2><span class="hint">统计 {breadth['symbols_counted']:,} 只有效样本</span></div>
+      <div class="section-title"><h2>{'上一交易日市场宽度' if is_premarket else '市场宽度'}</h2><span class="hint">统计 {breadth['symbols_counted']:,} 只有效样本</span></div>
       <div class="metrics">
         <div class="metric"><div class="metric-label">上涨家数</div><div class="metric-value up">{breadth['advancing']:,}</div></div>
         <div class="metric"><div class="metric-label">下跌家数</div><div class="metric-value down">{breadth['declining']:,}</div></div>
@@ -1065,7 +1221,7 @@ def render_html(report: dict[str, Any]) -> str:
       <div class="breadth-note"><span>上涨 {breadth['advancing']:,}</span><span>平盘 {breadth['unchanged']:,}</span><span>下跌 {breadth['declining']:,}</span></div>
     </section>
     <section class="section">
-      <div class="section-title"><h2>涨跌排行</h2><span class="hint">按{mode_label}涨跌幅排序</span></div>
+      <div class="section-title"><h2>{'上一交易日涨跌排行' if is_premarket else '涨跌排行'}</h2><span class="hint">按收盘涨跌幅排序</span></div>
       <div class="tables">
         <div class="table-card"><div class="table-head up">领涨</div><table><thead><tr><th>股票</th><th>价格</th><th>涨跌幅</th></tr></thead><tbody>{render_mover_rows(report['leaders'])}</tbody></table></div>
         <div class="table-card"><div class="table-head down">领跌</div><table><thead><tr><th>股票</th><th>价格</th><th>涨跌幅</th></tr></thead><tbody>{render_mover_rows(report['laggards'])}</tbody></table></div>
@@ -1086,10 +1242,52 @@ def emit_error(error: ReportError) -> int:
 def main() -> int:
     args = parse_args()
     try:
+        report_date = dt.date.fromisoformat(args.premarket_date) if args.premarket_date else None
+        calendar_status: dict[str, str] | None = None
+        if report_date and report_date.weekday() >= 5:
+            raise ReportError("non_trading_weekday", f"盘前报告日 {report_date} 为周末", 3)
+        if report_date:
+            try:
+                holidays = fetch_szse_holidays(report_date.year, args.timeout, args.proxy)
+                calendar_status = {"provider": "szse_calendar", "status": "ok", "detail": ""}
+            except ReportError as calendar_error:
+                holidays = set()
+                calendar_status = {
+                    "provider": "szse_calendar",
+                    "status": "unavailable",
+                    "detail": str(calendar_error),
+                }
+            if report_date in holidays:
+                raise ReportError("market_holiday", f"盘前报告日 {report_date} 在深交所休市安排内", 3)
+
         indices, stocks = fetch_market(args.timeout, args.proxy, args.cache_ttl, args.refresh)
-        session_date = max(row["quote_time"] for row in indices).date()
-        enrichments = fetch_enrichments(args.timeout, args.proxy, session_date, args.top)
-        report = build_report(args.mode, indices, stocks, args.top, args.research_top, enrichments)
+        market_as_of = max(row["quote_time"] for row in indices)
+        session_date = market_as_of.date()
+        if report_date and session_date >= report_date:
+            raise ReportError(
+                "premarket_window_closed",
+                f"{report_date} 已产生盘中行情，无法再把当前快照冒充盘前数据；请在开盘前执行",
+                3,
+            )
+        if report_date and market_as_of.time() < dt.time(14, 55):
+            raise ReportError(
+                "incomplete_previous_session",
+                f"行情基准日 {session_date} 尚未收盘，暂不能生成下一交易日盘前分析",
+                3,
+            )
+        enrichment_date = report_date or session_date
+        enrichments = fetch_enrichments(args.timeout, args.proxy, enrichment_date, args.top)
+        if calendar_status:
+            enrichments.setdefault("source_status", []).append(calendar_status)
+        report = build_report(
+            args.mode,
+            indices,
+            stocks,
+            args.top,
+            args.research_top,
+            enrichments,
+            report_date,
+        )
         if args.date and report["session_date"] != args.date:
             raise ReportError(
                 "session_date_mismatch",

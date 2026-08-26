@@ -11,7 +11,8 @@ internal sealed record ScheduledTaskContent(
     string Text,
     string Detail = "",
     bool Skipped = false,
-    bool UsedLatestAvailable = false);
+    bool UsedLatestAvailable = false,
+    bool IsPremarket = false);
 
 internal interface IScheduledTaskContentProvider
 {
@@ -78,7 +79,12 @@ internal sealed class AShareMarketContentProvider : IScheduledTaskContentProvide
         startInfo.ArgumentList.Add(_mode);
         startInfo.ArgumentList.Add("--format");
         startInfo.ArgumentList.Add("json");
-        if (!allowLatestAvailable)
+        if (_mode == "open")
+        {
+            startInfo.ArgumentList.Add("--premarket-date");
+            startInfo.ArgumentList.Add(sessionDate.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture));
+        }
+        else if (!allowLatestAvailable)
         {
             startInfo.ArgumentList.Add("--date");
             startInfo.ArgumentList.Add(sessionDate.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture));
@@ -135,17 +141,25 @@ internal sealed class AShareMarketContentProvider : IScheduledTaskContentProvide
                        !string.IsNullOrWhiteSpace(renderedText.GetString())
                 ? renderedText.GetString()!
                 : RenderText(root);
-            var label = _mode == "open" ? "开盘" : "收盘";
-            var date = root.GetProperty("session_date").GetString() ?? sessionDate.ToString("yyyy-MM-dd");
+            var isPremarket = root.TryGetProperty("analysis_type", out var analysisType) &&
+                              string.Equals(analysisType.GetString(), "premarket", StringComparison.OrdinalIgnoreCase);
+            var label = isPremarket ? "盘前" : _mode == "open" ? "开盘" : "收盘";
+            var sourceDate = root.GetProperty("session_date").GetString() ?? sessionDate.ToString("yyyy-MM-dd");
+            var reportDate = root.TryGetProperty("report_date", out var reportDateElement)
+                ? reportDateElement.GetString() ?? sourceDate
+                : sourceDate;
             var status = root.GetProperty("data_status").GetString() ?? "";
             var latestAvailable = string.Equals(status, "latest_available", StringComparison.OrdinalIgnoreCase);
             var statusText = latestAvailable ? "最近可用行情" : "当日行情";
-            _logger.Info("ScheduledTask", $"A股{label}数据生成完成：{date}，状态 {status}");
+            _logger.Info("ScheduledTask", $"A股{label}数据生成完成：报告日 {reportDate}，行情基准日 {sourceDate}，状态 {status}");
             return new ScheduledTaskContent(
-                $"A股每日{label}简报 · {date}{(latestAvailable ? " · 最近可用行情" : "")}",
+                isPremarket
+                    ? $"A股每日盘前分析 · {reportDate}"
+                    : $"A股每日{label}简报 · {sourceDate}{(latestAvailable ? " · 最近可用行情" : "")}",
                 text,
-                $"交易日 {date}，{statusText}",
-                UsedLatestAvailable: latestAvailable);
+                isPremarket ? $"报告日 {reportDate}，基于 {sourceDate} 收盘及最新隔夜数据" : $"交易日 {sourceDate}，{statusText}",
+                UsedLatestAvailable: latestAvailable,
+                IsPremarket: isPremarket);
         }
         catch (JsonException ex)
         {

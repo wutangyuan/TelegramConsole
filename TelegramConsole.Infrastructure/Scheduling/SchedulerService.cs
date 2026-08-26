@@ -179,7 +179,9 @@ public sealed class SchedulerService : ISchedulerService
                 task.LastSentDate = today;
             SaveRunState(
                 task,
-                content.UsedLatestAvailable ? "执行成功（最近可用行情）" : "执行成功",
+                content.IsPremarket
+                    ? "执行成功（盘前分析）"
+                    : content.UsedLatestAvailable ? "执行成功（最近可用行情）" : "执行成功",
                 content.Detail,
                 now,
                 markSent: false);
