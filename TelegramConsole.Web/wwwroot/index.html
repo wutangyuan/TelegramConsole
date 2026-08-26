@@ -57,6 +57,10 @@
         <div id="chatViews" class="chat-views"><div id="messageTerminal" class="terminal"><div class="terminal-empty">请选择在线账户并加载会话</div></div><div id="messageVisual" class="visual-chat" hidden><div class="terminal-empty">请选择会话</div></div></div>
         <div id="composeBar" class="compose-bar" hidden><span id="composeText"></span><button type="button" onclick="cancelCompose()" aria-label="取消回复或编辑">×</button></div>
         <div class="send-row"><textarea id="messageInput" rows="2" placeholder="输入消息；Enter 发送，Alt+Enter 换行" autocomplete="off"></textarea><button id="sendButton" class="primary" disabled>发送</button></div>
+        <div id="reactionPopover" class="reaction-popover" role="dialog" aria-label="选择回应" hidden>
+          <div class="reaction-popover-head"><strong>选择回应</strong><button id="closeReactionPopoverButton" type="button" aria-label="关闭回应选择">×</button></div>
+          <div id="reactionOptions" class="reaction-options"></div>
+        </div>
       </section>
 
       <section id="monitorPage" class="page">
