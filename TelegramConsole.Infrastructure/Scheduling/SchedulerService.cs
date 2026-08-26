@@ -164,13 +164,13 @@ public sealed class SchedulerService : ISchedulerService
             {
                 if (!_telegram.IsLoggedIn)
                     throw new InvalidOperationException("Telegram 账户离线，无法投递任务消息");
-                await _telegram.SendScheduledContentAsync(task, content.Text, isManual);
+                await _telegram.SendScheduledContentAsync(task, content.Text, isManual, content.TelegramHtml);
                 delivered = true;
             }
             if (!string.IsNullOrWhiteSpace(task.DeliveryEmail))
             {
                 await EmailNotificationService.SendAsync(
-                    _settings.Email, task.DeliveryEmail, content.Subject, content.Text);
+                    _settings.Email, task.DeliveryEmail, content.Subject, content.Text, content.EmailHtml);
                 delivered = true;
             }
             if (!delivered) throw new InvalidOperationException("任务至少需要一个 Telegram 或邮件投递目标");

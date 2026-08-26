@@ -1064,6 +1064,48 @@ def render_text(report: dict[str, Any]) -> str:
     return "\n".join(lines)
 
 
+def telegram_movement(value: str) -> str:
+    marker = "🔴" if value.startswith("+") else "🟢" if value.startswith("-") else "⚪"
+    return f'{marker} <b>{html.escape(value)}</b>'
+
+
+def telegram_stock_item(value: str) -> str:
+    match = re.match(r"^(.*?)\s+([+-]\d+(?:\.\d+)?%|--)$", value.strip())
+    if not match:
+        return html.escape(value)
+    name, movement = match.groups()
+    return f'<b>{html.escape(name)}</b> {telegram_movement(movement)}'
+
+
+def render_telegram_html(report: dict[str, Any]) -> str:
+    rendered: list[str] = []
+    for line in render_text(report).splitlines():
+        if re.match(r"^[一二三四五六七八九十]+、", line):
+            rendered.append(f"<b>{html.escape(line)}</b>")
+            continue
+
+        research = re.match(
+            r"^(\d+\.)\s+([^（]+)(（[^，]+，)([+-]\d+(?:\.\d+)?%|--)(）.*)$",
+            line,
+        )
+        if research:
+            number, name, prefix, movement, suffix = research.groups()
+            rendered.append(
+                f'<b>{html.escape(number + " " + name)}</b>'
+                f'{html.escape(prefix)}{telegram_movement(movement)}{html.escape(suffix)}'
+            )
+            continue
+
+        if "个股涨幅靠前：" in line or "个股跌幅靠前：" in line:
+            label, values = line.split("：", 1)
+            items = "；".join(telegram_stock_item(item) for item in values.split("；") if item)
+            rendered.append(f"<b>{html.escape(label)}：</b>{items}")
+            continue
+
+        rendered.append(html.escape(line))
+    return "\n".join(rendered)
+
+
 def movement_class(value: float | None) -> str:
     if value is None or abs(value) < 0.005:
         return "flat"
@@ -1082,11 +1124,11 @@ def render_mover_rows(items: list[dict[str, Any]]) -> str:
     if not items:
         return '<tr><td colspan="3" class="empty">暂无数据</td></tr>'
     rows = []
-    for item in items:
+    for index, item in enumerate(items, 1):
         pct = finite_number(item.get("change_pct"))
         rows.append(
             '<tr>'
-            f'<td><strong>{html.escape(str(item.get("name") or ""))}</strong><small>{html.escape(str(item.get("code") or ""))}</small></td>'
+            f'<td><strong><span class="rank">{index}.</span> {html.escape(str(item.get("name") or ""))}</strong><small>{html.escape(str(item.get("code") or ""))}</small></td>'
             f'<td>{html_number(finite_number(item.get("value")))}</td>'
             f'<td class="{movement_class(pct)}">{html_pct(pct)}</td>'
             '</tr>'
@@ -1119,13 +1161,13 @@ def render_enrichment_html(report: dict[str, Any]) -> str:
     ) or '<li class="empty">官方公开信息源暂未提取到有效事项。</li>'
     research = "".join(
         '<article class="research-card">'
-        f'<header><strong>{html.escape(str(item.get("name") or ""))}</strong><span>{html.escape(str(item.get("code") or ""))}</span>'
+        f'<header><strong><span class="rank">{index}.</span> {html.escape(str(item.get("name") or ""))}</strong><span>{html.escape(str(item.get("code") or ""))}</span>'
         f'<b class="{movement_class(finite_number(item.get("change_pct")))}">{html_pct(finite_number(item.get("change_pct")))}</b></header>'
         f'<p>{html.escape(str(item.get("title") or ""))}</p>'
         f'<footer>{html.escape("、".join(item.get("organisations") or [str(item.get("organisation") or "")]))} · '
         f'{html.escape(str(item.get("rating") or "未评级"))} · '
         f'{html.escape(str(item.get("published_at") or "")[:10])} · 近 10 日 {int(item.get("report_count") or 1)} 篇</footer></article>'
-        for item in report.get("research_watch", [])
+        for index, item in enumerate(report.get("research_watch", []), 1)
     ) or '<p class="empty">近期公开券商研报数据暂不可用。</p>'
     sectors = report.get("sector_moves") or {}
     sector_html = ""
@@ -1226,7 +1268,8 @@ def render_html(report: dict[str, Any]) -> str:
     .us-indices{{grid-template-columns:repeat(4,minmax(0,1fr))}} .feature-list,.event-list{{margin:18px 0 0;padding-left:22px;line-height:1.85;color:#40506a}}
     .event-list a{{color:#176da9;text-decoration:none}} .event-list small{{display:block;color:var(--muted)}} .sector-line{{padding:12px 0;line-height:1.8}}
     .two-columns{{display:grid;grid-template-columns:1fr 1fr;gap:28px}} .research-grid{{display:grid;gap:10px}} .research-card{{padding:14px;border:1px solid var(--line);border-radius:12px;background:#f8fafc}}
-    .research-card header{{display:flex;align-items:center;gap:8px}} .research-card header span{{color:var(--muted);font-size:12px}} .research-card header b{{margin-left:auto}} .research-card p{{margin:9px 0;color:#34445d;line-height:1.55}} .research-card footer{{padding:0;font-size:12px}}
+    .research-card header{{display:flex;align-items:center;gap:8px}} .research-card header span{{color:var(--muted);font-size:12px}} .research-card header .rank{{color:inherit;font-size:inherit;font-weight:800}} .research-card header b{{margin-left:auto}} .research-card p{{margin:9px 0;color:#34445d;line-height:1.55}} .research-card footer{{padding:0;font-size:12px}}
+    .rank{{font-weight:800}}
     .execution-note{{border-color:#9fc9e8;background:#f2f9ff}} .execution-note p{{margin:8px 0 0;line-height:1.75;color:#35536d}}
     @media(max-width:900px){{.indices{{grid-template-columns:repeat(2,1fr)}}.metrics{{grid-template-columns:repeat(2,1fr)}}.two-columns{{grid-template-columns:1fr}}}}
     @media(max-width:640px){{.page{{width:min(100% - 20px,1180px);margin-top:10px}}.hero{{padding:26px 22px;border-radius:18px}}.section{{padding:18px;border-radius:16px}}.indices,.tables{{grid-template-columns:1fr}}.metrics{{grid-template-columns:1fr 1fr}}}}
@@ -1346,6 +1389,8 @@ def main() -> int:
             rendered = render_html(report)
         else:
             report["rendered_text"] = render_text(report)
+            report["rendered_telegram_html"] = render_telegram_html(report)
+            report["rendered_html"] = render_html(report)
             separators = None if args.pretty else (",", ":")
             rendered = json.dumps(report, ensure_ascii=False, indent=2 if args.pretty else None, separators=separators)
         if args.output:

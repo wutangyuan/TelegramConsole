@@ -13,7 +13,9 @@ internal sealed record ScheduledTaskContent(
     bool Skipped = false,
     bool UsedLatestAvailable = false,
     bool IsPremarket = false,
-    bool IsIntraday = false);
+    bool IsIntraday = false,
+    string TelegramHtml = "",
+    string EmailHtml = "");
 
 internal interface IScheduledTaskContentProvider
 {
@@ -143,6 +145,14 @@ internal sealed class AShareMarketContentProvider : IScheduledTaskContentProvide
                        !string.IsNullOrWhiteSpace(renderedText.GetString())
                 ? renderedText.GetString()!
                 : RenderText(root);
+            var telegramHtml = root.TryGetProperty("rendered_telegram_html", out var renderedTelegramHtml) &&
+                               renderedTelegramHtml.ValueKind == JsonValueKind.String
+                ? renderedTelegramHtml.GetString() ?? ""
+                : "";
+            var emailHtml = root.TryGetProperty("rendered_html", out var renderedHtml) &&
+                            renderedHtml.ValueKind == JsonValueKind.String
+                ? renderedHtml.GetString() ?? ""
+                : "";
             var isPremarket = root.TryGetProperty("analysis_type", out var analysisType) &&
                                string.Equals(analysisType.GetString(), "premarket", StringComparison.OrdinalIgnoreCase);
             var isIntraday = root.TryGetProperty("analysis_type", out analysisType) &&
@@ -172,7 +182,9 @@ internal sealed class AShareMarketContentProvider : IScheduledTaskContentProvide
                     : isPremarket ? $"报告日 {reportDate}，基于 {sourceDate} 收盘及最新隔夜数据" : $"交易日 {sourceDate}，{statusText}",
                 UsedLatestAvailable: latestAvailable,
                 IsPremarket: isPremarket,
-                IsIntraday: isIntraday);
+                IsIntraday: isIntraday,
+                TelegramHtml: telegramHtml,
+                EmailHtml: emailHtml);
         }
         catch (JsonException ex)
         {

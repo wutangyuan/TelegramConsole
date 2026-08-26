@@ -82,7 +82,11 @@ public interface ITelegramService : IDisposable
     Task<string?> DownloadMediaThumbnailAsync(DialogItem dialog, int messageId);
     Task SendAsync(DialogItem dialog, string text);
     Task SendScheduledAsync(ScheduledMessage schedule, bool manual = false);
-    Task SendScheduledContentAsync(ScheduledMessage schedule, string text, bool manual = false);
+    Task SendScheduledContentAsync(
+        ScheduledMessage schedule,
+        string text,
+        bool manual = false,
+        string? telegramHtml = null);
     Task SendConfirmationAsync(ScheduledMessage schedule, string text);
     Task<IReadOnlyList<OutgoingMessageRecord>> QueryOutboxAsync(int limit = 200);
     Task RetryOutboxAsync(long recordId);

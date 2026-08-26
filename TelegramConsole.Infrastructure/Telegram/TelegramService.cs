@@ -820,7 +820,11 @@ public sealed class TelegramService : ITelegramService
     public async Task SendScheduledAsync(ScheduledMessage schedule, bool manual = false)
         => await SendScheduledContentAsync(schedule, schedule.Message, manual);
 
-    public async Task SendScheduledContentAsync(ScheduledMessage schedule, string text, bool manual = false)
+    public async Task SendScheduledContentAsync(
+        ScheduledMessage schedule,
+        string text,
+        bool manual = false,
+        string? telegramHtml = null)
     {
         var targets = TelegramDeliveryTargets.Normalize(
             schedule.TelegramTargets, schedule.ChatId, schedule.ChatKind, schedule.ChatTitle);
@@ -831,7 +835,8 @@ public sealed class TelegramService : ITelegramService
                 : $"schedule:{schedule.Id:N}:{target.Kind}:{target.Id}:{DateOnly.FromDateTime(DateTime.Now):yyyyMMdd}";
             await SendReliableAsync(
                 target.Id, target.Kind, target.Title, "Schedule", text, key,
-                allowFailedRetry: true, allowUnknownRetry: false);
+                allowFailedRetry: true, allowUnknownRetry: false,
+                htmlMessage: telegramHtml);
         }
     }
 
@@ -877,7 +882,8 @@ public sealed class TelegramService : ITelegramService
         string message,
         string idempotencyKey,
         bool allowFailedRetry,
-        bool allowUnknownRetry)
+        bool allowUnknownRetry,
+        string? htmlMessage = null)
     {
         EnsureLogin();
         await CleanupOutboxIfDueAsync();
@@ -904,7 +910,15 @@ public sealed class TelegramService : ITelegramService
             OutboxChanged?.Invoke();
             try
             {
-                var sent = await _client!.SendMessageAsync(ResolvePeer(targetId, targetKind), message);
+                var outgoingText = message;
+                MessageEntity[]? entities = null;
+                if (!string.IsNullOrWhiteSpace(htmlMessage))
+                {
+                    outgoingText = htmlMessage;
+                    entities = _client!.HtmlToEntities(ref outgoingText);
+                }
+                var sent = await _client!.SendMessageAsync(
+                    ResolvePeer(targetId, targetKind), outgoingText, entities: entities);
                 await _outbox.UpdateAsync(
                     record.Id, OutgoingMessageStatus.Sent, attempt, sent.id);
                 _logger.Info(

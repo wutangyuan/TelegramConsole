@@ -33,7 +33,12 @@ public static class EmailNotificationService
     public static string NormalizeRecipients(string recipients) =>
         string.Join("; ", ParseRecipients(recipients));
 
-    public static async Task SendAsync(EmailSettings settings, string recipients, string subject, string body)
+    public static async Task SendAsync(
+        EmailSettings settings,
+        string recipients,
+        string subject,
+        string body,
+        string? htmlBody = null)
     {
         if (string.IsNullOrWhiteSpace(settings.SmtpHost))
             throw new InvalidOperationException("尚未配置 SMTP 服务器");
@@ -53,7 +58,14 @@ public static class EmailNotificationService
         {
             try
             {
-                using var message = new MailMessage(settings.FromAddress, recipient, subject, body);
+                using var message = new MailMessage(
+                    settings.FromAddress,
+                    recipient,
+                    subject,
+                    string.IsNullOrWhiteSpace(htmlBody) ? body : htmlBody)
+                {
+                    IsBodyHtml = !string.IsNullOrWhiteSpace(htmlBody)
+                };
                 await client.SendMailAsync(message);
             }
             catch (Exception ex) when (ex is SmtpException or FormatException)
