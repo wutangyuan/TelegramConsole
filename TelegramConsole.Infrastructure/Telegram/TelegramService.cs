@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.RegularExpressions;
@@ -14,6 +15,7 @@ public sealed class TelegramService : ITelegramService
     private static readonly TimeSpan RebuildConnectionTimeout = TimeSpan.FromSeconds(30);
     private static readonly TimeSpan SentOutboxRetention = TimeSpan.FromDays(20);
     private static readonly TimeSpan OutboxCleanupInterval = TimeSpan.FromDays(1);
+    private static readonly TimeSpan ReactionCacheDuration = TimeSpan.FromMinutes(15);
     private static int _wTelegramLoggingConfigured;
     private WTelegram.Client? _client;
     private WTelegram.UpdateManager? _manager;
@@ -26,6 +28,7 @@ public sealed class TelegramService : ITelegramService
     private readonly Queue<(string Kind, long ChatId, int MessageId)> _messageCacheOrder = [];
     private readonly object _messageCacheSync = new();
     private IReadOnlyList<string>? _globalReactionSymbols;
+    private readonly ConcurrentDictionary<string, ReactionCacheEntry> _reactionSymbolsByDialog = [];
     private readonly SemaphoreSlim _connectionLock = new(1, 1);
     private readonly SemaphoreSlim _sendLock = new(1, 1);
     private readonly SemaphoreSlim _mediaDownloadLock = new(1, 1);
@@ -141,6 +144,8 @@ public sealed class TelegramService : ITelegramService
         if (clearPeers)
         {
             _peers.Clear();
+            _reactionSymbolsByDialog.Clear();
+            _globalReactionSymbols = null;
             lock (_messageCacheSync)
             {
                 _messageCache.Clear();
@@ -639,6 +644,14 @@ public sealed class TelegramService : ITelegramService
         }
         catch (RpcException ex)
         {
+            if (HasTelegramError(ex, "CHAT_WRITE_FORBIDDEN") &&
+                await TrySendReactionAsCurrentUserAsync(dialog, messageId, symbol))
+            {
+                _logger.Info(
+                    "Telegram.Reaction",
+                    $"已使用当前账号身份添加回应 {symbol}：{dialog.Kind}/{dialog.Id}/{messageId}");
+                return;
+            }
             _logger.Warning(
                 "Telegram.Reaction",
                 $"添加回应失败：{dialog.Kind}/{dialog.Id}/{messageId}，回应 {symbol}，Telegram 返回 {ex.Message}",
@@ -646,6 +659,80 @@ public sealed class TelegramService : ITelegramService
             throw new InvalidOperationException(FormatReactionError(ex), ex);
         }
     }
+
+    private async Task<bool> TrySendReactionAsCurrentUserAsync(
+        DialogItem dialog, int messageId, string symbol)
+    {
+        if (dialog.Kind != "Channel" ||
+            _manager?.Chats.TryGetValue(dialog.Id, out var chat) != true ||
+            chat is not Channel channel)
+            return false;
+
+        var target = ResolvePeer(dialog.Id, dialog.Kind);
+        InputPeer? previousSendAs = null;
+        var changed = false;
+        try
+        {
+            var full = await _client!.Channels_GetFullChannel(
+                new InputChannel(channel.id, channel.access_hash));
+            if (full.full_chat is not ChannelFull channelFull) return false;
+            var previous = channelFull.default_send_as;
+            if (previous is null || previous is PeerUser user && user.user_id == CurrentUserId)
+                return false;
+
+            previousSendAs = ResolveSendAsPeer(previous);
+            if (previousSendAs is null) return false;
+
+            // Since Telegram layer 159, reactions inherit the chat's default send-as identity.
+            // A stale channel identity can be rejected even when the signed-in user can react.
+            await _client.Messages_SaveDefaultSendAs(target, new InputPeerSelf());
+            changed = true;
+            try
+            {
+                await _client.Messages_SendReaction(
+                    target, messageId,
+                    [new ReactionEmoji { emoticon = symbol }], add_to_recent: true);
+                return true;
+            }
+            catch (RpcException retryException) when (HasTelegramError(retryException, "MESSAGE_NOT_MODIFIED"))
+            {
+                return true;
+            }
+        }
+        catch (Exception retryException)
+        {
+            _logger.Warning(
+                "Telegram.Reaction",
+                $"使用当前账号身份重试回应失败：{dialog.Kind}/{dialog.Id}/{messageId}",
+                retryException);
+            return false;
+        }
+        finally
+        {
+            if (changed && previousSendAs is not null)
+            {
+                try
+                {
+                    await _client!.Messages_SaveDefaultSendAs(target, previousSendAs);
+                }
+                catch (Exception restoreException)
+                {
+                    _logger.Warning(
+                        "Telegram.Reaction",
+                        $"恢复会话默认发送身份失败：{dialog.Kind}/{dialog.Id}",
+                        restoreException);
+                }
+            }
+        }
+    }
+
+    private InputPeer? ResolveSendAsPeer(Peer peer) => peer switch
+    {
+        PeerUser user => ResolvePeer(user.user_id, "User"),
+        PeerChat chat => ResolvePeer(chat.chat_id, "Chat"),
+        PeerChannel channel => ResolvePeer(channel.channel_id, "Channel"),
+        _ => null
+    };
 
     private static bool HasTelegramError(Exception exception, string code) =>
         exception.Message.Contains(code, StringComparison.OrdinalIgnoreCase);
@@ -679,6 +766,11 @@ public sealed class TelegramService : ITelegramService
     public async Task<IReadOnlyList<string>> LoadAvailableReactionsAsync(DialogItem dialog)
     {
         EnsureLogin();
+        var cacheKey = PeerKey(dialog.Id, dialog.Kind);
+        if (_reactionSymbolsByDialog.TryGetValue(cacheKey, out var cached) &&
+            cached.ExpiresAt > DateTimeOffset.UtcNow)
+            return cached.Symbols;
+
         try
         {
             ChatReactions? chatReactions = null;
@@ -693,15 +785,22 @@ public sealed class TelegramService : ITelegramService
                 chatReactions = full.full_chat.AvailableReactions;
             }
 
-            if (dialog.Kind is "Channel" or "Chat" && chatReactions is null) return [];
-            if (chatReactions is ChatReactionsSome some)
-                return some.reactions.OfType<ReactionEmoji>().Select(x => x.emoticon).Distinct().ToArray();
-            return await LoadGlobalReactionSymbolsAsync();
+            IReadOnlyList<string> symbols;
+            if (dialog.Kind is "Channel" or "Chat" && chatReactions is null)
+                symbols = [];
+            else if (chatReactions is ChatReactionsSome some)
+                symbols = some.reactions.OfType<ReactionEmoji>().Select(x => x.emoticon).Distinct().ToArray();
+            else
+                symbols = await LoadGlobalReactionSymbolsAsync();
+
+            _reactionSymbolsByDialog[cacheKey] = new ReactionCacheEntry(
+                DateTimeOffset.UtcNow.Add(ReactionCacheDuration), symbols);
+            return symbols;
         }
         catch (Exception ex)
         {
             _logger.Warning("Telegram.Reaction", $"读取可用回应失败：{dialog.Kind}/{dialog.Id}", ex);
-            return [];
+            return cached?.Symbols ?? [];
         }
     }
 
@@ -1561,6 +1660,9 @@ public sealed class TelegramService : ITelegramService
     }
 
     private static string PeerKey(long id, string kind) => $"{kind}:{id}";
+
+    private sealed record ReactionCacheEntry(
+        DateTimeOffset ExpiresAt, IReadOnlyList<string> Symbols);
 
     public void Dispose()
     {
