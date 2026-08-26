@@ -623,9 +623,57 @@ public sealed class TelegramService : ITelegramService
     {
         EnsureLogin();
         if (messageId <= 0 || string.IsNullOrWhiteSpace(emoji)) return;
-        await _client!.Messages_SendReaction(
-            ResolvePeer(dialog.Id, dialog.Kind), messageId,
-            [new ReactionEmoji { emoticon = emoji }]);
+        var symbol = emoji.Trim();
+        try
+        {
+            await _client!.Messages_SendReaction(
+                ResolvePeer(dialog.Id, dialog.Kind), messageId,
+                [new ReactionEmoji { emoticon = symbol }], add_to_recent: true);
+            _logger.Info("Telegram.Reaction", $"已添加回应 {symbol}：{dialog.Kind}/{dialog.Id}/{messageId}");
+        }
+        catch (RpcException ex) when (HasTelegramError(ex, "MESSAGE_NOT_MODIFIED"))
+        {
+            // Telegram returns MESSAGE_NOT_MODIFIED when this exact reaction is already selected.
+            // Treat the idempotent request as success instead of surfacing a server failure.
+            _logger.Info("Telegram.Reaction", $"回应 {symbol} 已存在：{dialog.Kind}/{dialog.Id}/{messageId}");
+        }
+        catch (RpcException ex)
+        {
+            _logger.Warning(
+                "Telegram.Reaction",
+                $"添加回应失败：{dialog.Kind}/{dialog.Id}/{messageId}，回应 {symbol}，Telegram 返回 {ex.Message}",
+                ex);
+            throw new InvalidOperationException(FormatReactionError(ex), ex);
+        }
+    }
+
+    private static bool HasTelegramError(Exception exception, string code) =>
+        exception.Message.Contains(code, StringComparison.OrdinalIgnoreCase);
+
+    private static string FormatReactionError(RpcException exception)
+    {
+        if (HasTelegramError(exception, "REACTION_INVALID") ||
+            HasTelegramError(exception, "REACTION_EMPTY"))
+            return "当前聊天或这条消息不允许使用这个回应，请重新打开回应列表后选择其他回应。";
+        if (HasTelegramError(exception, "PREMIUM_ACCOUNT_REQUIRED"))
+            return "这个回应需要 Telegram Premium 账号，当前账号无法使用。";
+        if (HasTelegramError(exception, "REACTIONS_TOO_MANY") ||
+            HasTelegramError(exception, "CUSTOM_REACTIONS_TOO_MANY"))
+            return "这条消息的回应种类已达到 Telegram 上限，暂时不能新增回应。";
+        if (HasTelegramError(exception, "CHAT_WRITE_FORBIDDEN") ||
+            HasTelegramError(exception, "USER_BANNED_IN_CHANNEL"))
+            return "当前账号没有在这个会话中添加回应的权限。";
+        if (HasTelegramError(exception, "MESSAGE_ID_INVALID") ||
+            HasTelegramError(exception, "MSG_ID_INVALID"))
+            return "这条消息已删除、失效或不属于当前会话，请刷新消息后重试。";
+        if (HasTelegramError(exception, "CHANNEL_INVALID") ||
+            HasTelegramError(exception, "CHANNEL_PRIVATE") ||
+            HasTelegramError(exception, "PEER_ID_INVALID"))
+            return "当前会话已失效或账号无权访问，请刷新 Telegram 会话后重试。";
+
+        var match = Regex.Match(exception.Message, @"\b[A-Z][A-Z0-9_]{4,}\b");
+        var code = match.Success ? match.Value : "UNKNOWN";
+        return $"Telegram 拒绝添加回应（{code}），请刷新消息后重试。";
     }
 
     public async Task<IReadOnlyList<string>> LoadAvailableReactionsAsync(DialogItem dialog)
