@@ -28,11 +28,35 @@ public sealed class AccountRuntimeManager : IAsyncDisposable
 
     public async Task StartAutoAccountsAsync(CancellationToken cancellationToken = default)
     {
-        foreach (var runtime in _runtimes.Values.Where(x => x.Definition.AutoStart))
+        var startupTasks = _runtimes.Values
+            .Where(x => x.Definition.AutoStart)
+            .Select(runtime => StartAutoAccountAsync(runtime, cancellationToken));
+        await Task.WhenAll(startupTasks);
+    }
+
+    private static async Task StartAutoAccountAsync(AccountRuntime runtime, CancellationToken cancellationToken)
+    {
+        const int maxAttempts = 3;
+        for (var attempt = 1; attempt <= maxAttempts; attempt++)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            try { await runtime.StartAsync(cancellationToken); }
-            catch { /* Runtime state and log preserve the individual startup failure. */ }
+            try
+            {
+                await runtime.StartAsync(cancellationToken, notifyOnFailure: attempt == maxAttempts);
+                return;
+            }
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+            {
+                throw;
+            }
+            catch when (attempt < maxAttempts)
+            {
+                await Task.Delay(TimeSpan.FromSeconds(attempt * 3), cancellationToken);
+            }
+            catch
+            {
+                // Runtime state, logs and the final-attempt alert preserve the startup failure.
+            }
         }
     }
 
@@ -357,7 +381,9 @@ internal sealed class AccountRuntime : IAsyncDisposable
     }
 
 
-    public async Task<AccountRuntimeSnapshot> StartAsync(CancellationToken cancellationToken)
+    public async Task<AccountRuntimeSnapshot> StartAsync(
+        CancellationToken cancellationToken,
+        bool notifyOnFailure = true)
     {
         await _lifecycle.WaitAsync(cancellationToken);
         try
@@ -395,6 +421,8 @@ internal sealed class AccountRuntime : IAsyncDisposable
             _status = AccountRuntimeStatus.Faulted;
             _statusMessage = SafeMessage(ex);
             _logger?.Error("AccountRuntime", "账户启动失败", ex);
+            if (notifyOnFailure)
+                await SendManualLoginRequiredEmailAsync($"账户自动连接失败：{_statusMessage}");
             throw;
         }
         finally { _lifecycle.Release(); }
@@ -522,6 +550,7 @@ internal sealed class AccountRuntime : IAsyncDisposable
             "last_name" => "请输入姓氏",
             _ => $"登录需要输入：{prompt}"
         };
+        _ = SendManualLoginRequiredEmailAsync(_statusMessage);
     }
 
     private void OnConnectionStateChanged(TelegramConnectionState state)
@@ -542,6 +571,8 @@ internal sealed class AccountRuntime : IAsyncDisposable
     private async Task SendManualLoginRequiredEmailAsync(string reason)
     {
         var profile = _profile;
+        if (profile is null && Definition.TelegramUserId != 0)
+            _store.Load().Accounts.TryGetValue(Definition.TelegramUserId, out profile);
         var settings = _runtimeSettings;
         if (_manualLoginEmailSent || profile is null || settings is null || !profile.ExceptionAlerts.ManualLoginEmailReminderEnabled) return;
         var recipient = profile.ExceptionAlerts.EmailRecipient.Trim();

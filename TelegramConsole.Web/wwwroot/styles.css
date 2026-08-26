@@ -17,3 +17,101 @@
 .form-grid label[hidden]{display:none!important}.muted-inline{color:var(--muted);font-size:12px}.schedule-actions{min-width:245px;white-space:nowrap}#scheduleDialog{width:min(760px,calc(100vw - 30px))}#schedulesPage table{min-width:1250px}#schedulesPage td{vertical-align:top}
 .button-spinner{display:inline-block;width:14px;height:14px;margin-right:7px;border:2px solid currentColor;border-right-color:transparent;border-radius:50%;vertical-align:-2px;animation:schedule-spin .7s linear infinite}.schedule-running{display:inline-flex;align-items:center;padding:5px 9px;border-radius:99px;background:#e6f2ff;color:#176da9;font-weight:650}.schedule-executing td{background:#f4f9ff}.schedule-executing .execute-schedule-button{border-color:#78b4df;background:#eaf5ff;color:#176da9;opacity:1}.schedule-executing button:disabled{cursor:wait}@keyframes schedule-spin{to{transform:rotate(360deg)}}
 .schedule-failed{color:#bd2f3b;font-weight:700}.schedule-error-detail{max-width:360px;margin-top:6px;padding:7px 9px;border-left:3px solid #e35656;border-radius:4px;background:#fff0f1;color:#9f2934;line-height:1.45;white-space:normal;word-break:break-word}
+
+/* Responsive shell: desktop, iPad and phone share the same full feature set. */
+@media(max-width:1180px){
+  main{padding:20px}
+  .toolbar-wrap label{min-width:180px;flex:1 1 220px}
+  .settings-grid{grid-template-columns:1fr}
+  .stats{gap:12px}
+}
+
+@media(max-width:900px){
+  .layout{grid-template-columns:170px minmax(0,1fr)}
+  .sidebar{padding:14px 9px}
+  .nav-item{font-size:14px}
+  .nav-item span{display:inline!important}
+  .sidebar-footer{display:block}
+  main{padding:16px}
+  .page-title{gap:12px}
+  .page-title>div:last-child{display:flex;gap:8px;flex-wrap:wrap}
+  .account-grid{grid-template-columns:repeat(auto-fit,minmax(260px,1fr));padding:14px}
+  .toolbar{align-items:stretch;flex-wrap:wrap}
+  .toolbar label{min-width:180px;flex:1 1 220px}
+  .toolbar .grow{flex-basis:320px}
+  .table-wrap{max-width:100%;overflow-x:auto;overscroll-behavior-inline:contain;-webkit-overflow-scrolling:touch}
+  .table-wrap table{min-width:720px}
+  .terminal,.visual-chat,.monitor-terminal{height:calc(100dvh - 300px);min-height:420px}
+  .log-row{min-width:720px}
+}
+
+@media(max-width:700px){
+  body{padding-bottom:env(safe-area-inset-bottom)}
+  .topbar{height:58px;padding:0 max(10px,env(safe-area-inset-right)) 0 max(10px,env(safe-area-inset-left))}
+  .brand{gap:8px}.brand-mark{width:32px;height:32px;border-radius:9px;font-size:17px}
+  .brand strong{font-size:14px}.brand small,#systemSummary{display:none}
+  .top-status{gap:6px}.top-status .dot{display:none}
+  .top-status button{padding:8px 10px;font-size:12px}
+  .layout{display:block;min-height:calc(100dvh - 58px)}
+  .sidebar{position:sticky;top:58px;z-index:9;width:100%;max-height:none;padding:5px max(6px,env(safe-area-inset-right)) 5px max(6px,env(safe-area-inset-left));overflow-x:auto;overflow-y:hidden;box-shadow:0 3px 10px rgba(14,28,48,.18)}
+  .sidebar nav{display:flex;width:max-content;gap:3px}
+  .nav-item{display:flex;min-width:70px;flex-direction:column;align-items:center;gap:2px;padding:7px 6px;font-size:16px;text-align:center}
+  .nav-item span{display:block!important;font-size:10px;white-space:nowrap}
+  .nav-item.active{box-shadow:inset 0 -3px #41a5ed}
+  .nav-item.has-unread::after{right:12px;top:5px}
+  .sidebar-footer{display:none}
+  main{padding:14px 10px 20px;min-width:0}
+  .page-title{flex-direction:column;align-items:stretch;margin-bottom:16px}
+  .page-title h1{font-size:21px}.page-title p{font-size:13px;line-height:1.5}
+  .page-title>button{width:100%}
+  .page-title>div:last-child:not(:first-child){display:grid;grid-template-columns:repeat(2,minmax(0,1fr));width:100%}
+  .page-title>div:last-child:not(:first-child) button{padding-inline:8px}
+  .stats{grid-template-columns:1fr 1fr;gap:9px;margin-bottom:12px}
+  .stats article{padding:14px;min-width:0}.stats strong{font-size:23px}.resource-stats strong{font-size:15px}
+  .account-grid{grid-template-columns:minmax(0,1fr);padding:10px;gap:10px}
+  .account-card{padding:14px}.account-message{min-height:0;margin:12px 0}
+  .panel,.account-card{border-radius:10px}
+  .panel-head{padding:14px}.panel-head h2{font-size:16px}
+  .toolbar,.toolbar-wrap{display:flex;flex-direction:column;align-items:stretch;gap:9px}
+  .toolbar label,.toolbar-wrap label,.toolbar .grow{width:100%;min-width:0;flex:none}
+  .toolbar>button{width:100%}
+  .view-switch{display:grid;grid-template-columns:repeat(3,1fr);width:100%}
+  .view-switch button{padding:9px 6px}
+  .terminal,.visual-chat,.monitor-terminal,.chat-views.split .terminal,.chat-views.split .visual-chat{height:52dvh;min-height:320px;border-radius:10px 10px 0 0}
+  .terminal{padding:12px;font-size:12px}.visual-chat{padding:10px}
+  .bubble{max-width:92%;padding:9px 10px}.bubble header{gap:10px}
+  .send-row{grid-template-columns:1fr;padding:8px}.send-row button{width:100%}
+  .compose-bar{align-items:flex-start}
+  .tool-actions-panel{padding:12px}.tool-actions-panel label{width:100%;min-width:0}
+  .tool-action-buttons{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));width:100%}.tool-action-buttons button{padding-inline:6px}
+  .tools-form{padding:14px}.tools-form .panel-head{margin:-14px -14px 14px}
+  .settings-form{padding:14px;gap:13px}.settings-actions{display:flex;flex-wrap:wrap;gap:8px}.settings-actions button{flex:1 1 130px}
+  .form-grid{grid-template-columns:minmax(0,1fr);gap:12px}.form-grid .wide{grid-column:auto}
+  .weekday-options{grid-template-columns:repeat(4,minmax(0,1fr))}
+  .archive-record-head{align-items:flex-start;gap:10px}.archive-record-head strong{white-space:nowrap}
+  .toast{right:10px;bottom:max(10px,env(safe-area-inset-bottom));left:10px;text-align:center}
+  dialog{width:calc(100vw - 16px);max-width:none;max-height:calc(100dvh - 16px);margin:auto;overflow:auto;border-radius:12px}
+  dialog form,.detail-dialog{padding:16px}
+  .dialog-head{position:sticky;top:-16px;z-index:2;margin:-16px -16px 12px;padding:16px;background:#fff;border-bottom:1px solid var(--border)}
+  .dialog-actions{position:sticky;bottom:-16px;z-index:2;margin:18px -16px -16px;padding:12px 16px;background:#fff;border-top:1px solid var(--border)}
+  .dialog-actions button{flex:1;padding-inline:8px}
+  .searchable-panel{min-width:0;max-width:calc(100vw - 28px)}
+  .searchable-options{max-height:min(42dvh,300px)}
+  .reaction-popover{max-height:60dvh;overflow:auto}
+  .reaction-options{grid-template-columns:repeat(7,minmax(28px,1fr))}
+}
+
+@media(max-width:430px){
+  .top-status #addAccountButton{font-size:0}.top-status #addAccountButton::after{content:"＋账户";font-size:12px}
+  .stats{grid-template-columns:1fr}
+  .resource-stats{grid-template-columns:1fr 1fr}.resource-stats article{padding:12px}
+  .resource-stats strong{font-size:14px}
+  .page-title>div:last-child:not(:first-child){grid-template-columns:1fr}
+  .account-actions{display:grid;grid-template-columns:repeat(2,minmax(0,1fr))}.account-actions button{padding-inline:5px}
+  .weekday-options{grid-template-columns:repeat(3,minmax(0,1fr))}
+}
+
+@media(hover:none){
+  .bubble-actions{display:flex}
+  .message-actions{visibility:visible;display:block;margin:4px 0 0}
+}
