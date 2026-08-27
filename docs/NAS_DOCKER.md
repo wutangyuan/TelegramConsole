@@ -2,6 +2,10 @@
 
 NAS 版本由 `TelegramConsole.Web` 和 `TelegramConsole.Runtime` 组成。它独立于 WPF 运行，不读取 Windows DPAPI 配置，也不会占用 WPF 当前使用的 Session。
 
+![TelegramConsole NAS / Docker 产品简介页](screenshots/00-docker-nas-overview.png)
+
+该页面是容器启动后的默认登录入口；公开图片不包含真实账号、密码、会话或 NAS 网络信息。
+
 ## 本机启动
 
 1. 复制环境变量模板并修改管理密码：

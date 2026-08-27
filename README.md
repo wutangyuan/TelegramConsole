@@ -4,7 +4,11 @@
 
 基于 WTelegramClient、WPF、Quartz.NET 和 log4net 的 Telegram 桌面控制台助手。
 
-界面图与各页签说明见 [界面图集](docs/SCREENSHOTS.md)。所有公开图片均为脱敏演示数据。
+![TelegramConsole NAS / Docker 产品简介页](docs/screenshots/00-docker-nas-overview.png)
+
+> NAS / Docker 长期运行版：多账户 Telegram 工作区、实时消息监控和自动化任务集中在同一套 Web 控制台中。
+
+界面图与各页签说明见 [界面图集](docs/SCREENSHOTS.md)。所有公开图片均不包含真实账号、会话、密钥或网络信息。
 
 ## 解决方案结构
 

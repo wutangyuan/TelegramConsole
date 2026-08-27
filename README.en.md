@@ -4,7 +4,11 @@
 
 A Telegram desktop and NAS console assistant built with WTelegramClient, WPF, Quartz.NET, log4net, and Microsoft Agent Framework (MAF).
 
-See the [UI Gallery](docs/SCREENSHOTS.md) for a description of every tab. All published images contain sanitized demo data only.
+![TelegramConsole NAS / Docker product overview](docs/screenshots/00-docker-nas-overview.png)
+
+> NAS / Docker edition: multi-account Telegram workspaces, real-time message monitoring, and automation tasks in one long-running web console.
+
+See the [UI Gallery](docs/SCREENSHOTS.md) for a description of every tab. Published images contain no real accounts, chats, keys, or network details.
 
 ## Solution layout
 
