@@ -6,6 +6,10 @@ namespace TelegramConsole.Infrastructure;
 
 internal static class Socks5ProxyConnector
 {
+    private const int KeepAliveTimeSeconds = 60;
+    private const int KeepAliveIntervalSeconds = 15;
+    private const int KeepAliveRetryCount = 4;
+
     public static async Task<TcpClient> ConnectAsync(ProxySettings proxy, string targetHost, int targetPort)
     {
         var tcp = new TcpClient();
@@ -69,14 +73,32 @@ internal static class Socks5ProxyConnector
     {
         tcp.NoDelay = true;
         tcp.Client.SetSocketOption(SocketOptionLevel.Socket, SocketOptionName.KeepAlive, true);
-        if (!OperatingSystem.IsWindows()) return;
         try
         {
-            var keepAlive = new byte[12];
-            BitConverter.GetBytes(1u).CopyTo(keepAlive, 0);
-            BitConverter.GetBytes(60_000u).CopyTo(keepAlive, 4);
-            BitConverter.GetBytes(15_000u).CopyTo(keepAlive, 8);
-            tcp.Client.IOControl(IOControlCode.KeepAliveValues, keepAlive, null);
+            if (OperatingSystem.IsWindows())
+            {
+                var keepAlive = new byte[12];
+                BitConverter.GetBytes(1u).CopyTo(keepAlive, 0);
+                BitConverter.GetBytes(KeepAliveTimeSeconds * 1_000u).CopyTo(keepAlive, 4);
+                BitConverter.GetBytes(KeepAliveIntervalSeconds * 1_000u).CopyTo(keepAlive, 8);
+                tcp.Client.IOControl(IOControlCode.KeepAliveValues, keepAlive, null);
+                return;
+            }
+
+            // Linux containers otherwise inherit the kernel defaults (commonly
+            // 7200/75/9), which are too slow for a long-lived Telegram session.
+            tcp.Client.SetSocketOption(
+                SocketOptionLevel.Tcp,
+                SocketOptionName.TcpKeepAliveTime,
+                KeepAliveTimeSeconds);
+            tcp.Client.SetSocketOption(
+                SocketOptionLevel.Tcp,
+                SocketOptionName.TcpKeepAliveInterval,
+                KeepAliveIntervalSeconds);
+            tcp.Client.SetSocketOption(
+                SocketOptionLevel.Tcp,
+                SocketOptionName.TcpKeepAliveRetryCount,
+                KeepAliveRetryCount);
         }
         catch
         {
