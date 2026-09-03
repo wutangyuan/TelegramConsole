@@ -13,6 +13,13 @@ public sealed class TelegramService : ITelegramService
     private static readonly TimeSpan InternalRecoveryProbeTimeout = TimeSpan.FromSeconds(20);
     private static readonly TimeSpan RecoveryLockTimeout = TimeSpan.FromSeconds(10);
     private static readonly TimeSpan RebuildConnectionTimeout = TimeSpan.FromSeconds(30);
+    private static readonly TimeSpan[] RecoveryRetryDelays =
+    [
+        TimeSpan.FromSeconds(10),
+        TimeSpan.FromSeconds(30),
+        TimeSpan.FromMinutes(1),
+        TimeSpan.FromMinutes(2)
+    ];
     private static readonly TimeSpan SentOutboxRetention = TimeSpan.FromDays(20);
     private static readonly TimeSpan OutboxCleanupInterval = TimeSpan.FromDays(1);
     private static readonly TimeSpan ReactionCacheDuration = TimeSpan.FromMinutes(15);
@@ -33,6 +40,7 @@ public sealed class TelegramService : ITelegramService
     private readonly SemaphoreSlim _sendLock = new(1, 1);
     private readonly SemaphoreSlim _mediaDownloadLock = new(1, 1);
     private readonly SemaphoreSlim _outboxCleanupLock = new(1, 1);
+    private readonly CancellationTokenSource _recoveryCancellation = new();
     private readonly object _recoverySync = new();
     private TelegramConnectionStatus? _lastConnectionStatus;
     private AppSettings? _connectionSettings;
@@ -98,11 +106,12 @@ public sealed class TelegramService : ITelegramService
         AppSettings settings,
         string logMessage,
         string statusMessage,
-        bool clearPeers)
+        bool clearPeers,
+        TelegramConnectionStatus connectionStatus = TelegramConnectionStatus.Connecting)
     {
         _logger.Info("Telegram", logMessage);
         Log?.Invoke(logMessage);
-        ReportConnection(TelegramConnectionStatus.Connecting, statusMessage);
+        ReportConnection(connectionStatus, statusMessage);
         DisposeClientForReconnect(clearPeers);
         WTelegram.Client client;
         try
@@ -214,52 +223,97 @@ public sealed class TelegramService : ITelegramService
 
         if (_disposed || !ReferenceEquals(_client, failedClient)) return;
 
-        if (!await _connectionLock.WaitAsync(RecoveryLockTimeout))
+        var failedAttempts = 0;
+        while (!_disposed)
         {
-            ReportConnection(
-                TelegramConnectionStatus.Disconnected,
-                "Telegram 自动重连等待超时，请重新登录。",
-                new TimeoutException("等待连接锁超时"));
-            return;
-        }
-        Task<string?>? reconnectTask = null;
-        try
-        {
-            if (_disposed || !ReferenceEquals(_client, failedClient)) return;
-            reconnectTask = CreateClientAndLoginAsync(
-                settings,
-                "WTelegram 内部恢复失败，正在使用现有会话重建连接",
-                "Telegram 内部恢复失败，正在重建连接...",
-                clearPeers: false);
-            var prompt = await reconnectTask.WaitAsync(RebuildConnectionTimeout);
-            if (prompt is not null)
-                ReportConnection(
-                    TelegramConnectionStatus.Disconnected,
-                    "自动重连需要重新验证，请完成 Telegram 登录验证。");
-        }
-        catch (TimeoutException timeoutException)
-        {
-            if (reconnectTask is not null) ObserveBackgroundFailure(reconnectTask);
-            DisposeClientForReconnect(clearPeers: false);
-            if (!_disposed)
-                ReportConnection(
-                    TelegramConnectionStatus.Disconnected,
-                    "Telegram 自动重建连接超时，请检查网络或代理后重新登录。",
-                    timeoutException);
-        }
-        catch (Exception reconnectException)
-        {
-            if (!_disposed)
-                ReportConnection(
-                    TelegramConnectionStatus.Disconnected,
-                    "Telegram 自动重连失败，请检查网络或代理后重新登录。",
-                    reconnectException);
-        }
-        finally
-        {
-            _connectionLock.Release();
+            if (IsLoggedIn)
+            {
+                ReportConnection(TelegramConnectionStatus.Connected, $"Telegram 已重新连接：{CurrentUser}");
+                return;
+            }
+
+            var lockTaken = false;
+            Exception? failure = null;
+            Task<string?>? reconnectTask = null;
+            try
+            {
+                lockTaken = await _connectionLock.WaitAsync(RecoveryLockTimeout);
+                if (!lockTaken)
+                {
+                    failure = new TimeoutException("等待连接锁超时");
+                }
+                else if (!_disposed)
+                {
+                    if (IsLoggedIn)
+                    {
+                        ReportConnection(TelegramConnectionStatus.Connected, $"Telegram 已重新连接：{CurrentUser}");
+                        return;
+                    }
+
+                    var attempt = failedAttempts + 1;
+                    ReportRecoveryProgress($"Telegram 正在进行第 {attempt} 次自动重连...");
+                    reconnectTask = CreateClientAndLoginAsync(
+                        settings,
+                        $"正在进行第 {attempt} 次自动连接重建",
+                        $"Telegram 正在进行第 {attempt} 次自动重连...",
+                        clearPeers: false,
+                        connectionStatus: TelegramConnectionStatus.Recovering);
+                    var prompt = await reconnectTask.WaitAsync(RebuildConnectionTimeout);
+                    if (prompt is null) return;
+
+                    ReportConnection(
+                        TelegramConnectionStatus.Disconnected,
+                        "自动重连需要重新验证，请完成 Telegram 登录验证。");
+                    return;
+                }
+            }
+            catch (TimeoutException timeoutException)
+            {
+                if (reconnectTask is not null) ObserveBackgroundFailure(reconnectTask);
+                DisposeClientForReconnect(clearPeers: false);
+                failure = timeoutException;
+            }
+            catch (Exception reconnectException)
+            {
+                DisposeClientForReconnect(clearPeers: false);
+                failure = reconnectException;
+            }
+            finally
+            {
+                if (lockTaken) _connectionLock.Release();
+            }
+
+            if (_disposed) return;
+            failedAttempts++;
+            var delay = RecoveryRetryDelays[Math.Min(failedAttempts - 1, RecoveryRetryDelays.Length - 1)];
+            var delayText = FormatRecoveryDelay(delay);
+            _logger.Warning(
+                "Telegram.Connection",
+                $"第 {failedAttempts} 次自动连接重建未成功，将在 {delayText} 后重试",
+                failure);
+            ReportRecoveryProgress($"Telegram 连接仍不可用，将在 {delayText} 后继续自动重连。");
+            try
+            {
+                await Task.Delay(delay, _recoveryCancellation.Token);
+            }
+            catch (OperationCanceledException) when (_recoveryCancellation.IsCancellationRequested)
+            {
+                return;
+            }
         }
     }
+
+    private void ReportRecoveryProgress(string message)
+    {
+        if (_disposed) return;
+        _lastConnectionStatus = TelegramConnectionStatus.Recovering;
+        ConnectionStateChanged?.Invoke(new(TelegramConnectionStatus.Recovering, message));
+    }
+
+    private static string FormatRecoveryDelay(TimeSpan delay) =>
+        delay.TotalMinutes >= 1
+            ? $"{delay.TotalMinutes:0} 分钟"
+            : $"{delay.TotalSeconds:0} 秒";
 
     private static void ObserveBackgroundFailure(Task task) =>
         _ = task.ContinueWith(
@@ -1671,6 +1725,7 @@ public sealed class TelegramService : ITelegramService
     public void Dispose()
     {
         _disposed = true;
+        _recoveryCancellation.Cancel();
         _logger.Info("Telegram", "Telegram 服务正在关闭");
         DisposeClientForReconnect(clearPeers: true);
         _sendLock.Dispose();

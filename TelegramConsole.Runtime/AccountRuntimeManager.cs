@@ -262,6 +262,7 @@ public sealed class AccountRuntimeManager : IAsyncDisposable
 
 internal sealed class AccountRuntime : IAsyncDisposable
 {
+    private static readonly TimeSpan ProlongedRecoveryAlertDelay = TimeSpan.FromMinutes(30);
     private readonly IManagedAccountCatalog _catalog;
     private readonly ISettingsStore _store;
     private readonly string _dataDirectory;
@@ -273,6 +274,7 @@ internal sealed class AccountRuntime : IAsyncDisposable
     private readonly SemaphoreSlim _aiAutoReplyGate = new(1, 1);
     private readonly HashSet<string> _handledAiAutoReplyMessages = [];
     private readonly ConversationArchiveStore _conversationArchiveStore;
+    private readonly object _connectionAlertSync = new();
     private TelegramService? _telegram;
     private SchedulerService? _scheduler;
     private ExceptionMonitorService? _exceptionMonitor;
@@ -289,6 +291,7 @@ internal sealed class AccountRuntime : IAsyncDisposable
     private DateTimeOffset? _lastActivityAt;
     private bool _disposed;
     private bool _manualLoginEmailSent;
+    private CancellationTokenSource? _prolongedRecoveryAlertCancellation;
 
     public ManagedAccountDefinition Definition { get; }
     public AccountRuntimeSnapshot Snapshot => new(
@@ -563,34 +566,105 @@ internal sealed class AccountRuntime : IAsyncDisposable
             TelegramConnectionStatus.Disconnected => AccountRuntimeStatus.Faulted,
             _ => AccountRuntimeStatus.Starting
         };
-        if (state.Status == TelegramConnectionStatus.Connected) _manualLoginEmailSent = false;
-        if (state.Status == TelegramConnectionStatus.Disconnected)
-            _ = SendManualLoginRequiredEmailAsync(state.Message);
+        switch (state.Status)
+        {
+            case TelegramConnectionStatus.Connected:
+                CancelProlongedRecoveryAlert();
+                lock (_connectionAlertSync) _manualLoginEmailSent = false;
+                break;
+            case TelegramConnectionStatus.Recovering:
+                ScheduleProlongedRecoveryAlert();
+                break;
+            case TelegramConnectionStatus.Disconnected:
+                CancelProlongedRecoveryAlert();
+                _ = SendManualLoginRequiredEmailAsync(state.Message);
+                break;
+        }
     }
 
-    private async Task SendManualLoginRequiredEmailAsync(string reason)
+    private void ScheduleProlongedRecoveryAlert()
+    {
+        CancellationTokenSource cancellation;
+        lock (_connectionAlertSync)
+        {
+            if (_manualLoginEmailSent || _prolongedRecoveryAlertCancellation is not null || _disposed) return;
+            cancellation = new CancellationTokenSource();
+            _prolongedRecoveryAlertCancellation = cancellation;
+        }
+
+        _ = SendProlongedRecoveryAlertAfterDelayAsync(cancellation);
+    }
+
+    private async Task SendProlongedRecoveryAlertAfterDelayAsync(CancellationTokenSource cancellation)
+    {
+        try
+        {
+            await Task.Delay(ProlongedRecoveryAlertDelay, cancellation.Token);
+            if (!cancellation.IsCancellationRequested && !_disposed && _status == AccountRuntimeStatus.Recovering)
+                await SendConnectionAlertEmailAsync(
+                    "Telegram 账户持续连接异常",
+                    "连接已连续 30 分钟无法恢复，系统仍在后台每 2 分钟自动重试。",
+                    _statusMessage);
+        }
+        catch (OperationCanceledException) when (cancellation.IsCancellationRequested)
+        {
+        }
+        finally
+        {
+            lock (_connectionAlertSync)
+            {
+                if (ReferenceEquals(_prolongedRecoveryAlertCancellation, cancellation))
+                    _prolongedRecoveryAlertCancellation = null;
+            }
+            cancellation.Dispose();
+        }
+    }
+
+    private void CancelProlongedRecoveryAlert()
+    {
+        CancellationTokenSource? cancellation;
+        lock (_connectionAlertSync)
+        {
+            cancellation = _prolongedRecoveryAlertCancellation;
+            _prolongedRecoveryAlertCancellation = null;
+        }
+        cancellation?.Cancel();
+    }
+
+    private Task SendManualLoginRequiredEmailAsync(string reason) =>
+        SendConnectionAlertEmailAsync(
+            "Telegram 账户需要重新登录",
+            "连接已确认无法自动恢复，需要手动重新登录。",
+            reason);
+
+    private async Task SendConnectionAlertEmailAsync(string subject, string status, string reason)
     {
         var profile = _profile;
         if (profile is null && Definition.TelegramUserId != 0)
             _store.Load().Accounts.TryGetValue(Definition.TelegramUserId, out profile);
         var settings = _runtimeSettings;
-        if (_manualLoginEmailSent || profile is null || settings is null || !profile.ExceptionAlerts.ManualLoginEmailReminderEnabled) return;
+        if (profile is null || settings is null || !profile.ExceptionAlerts.ManualLoginEmailReminderEnabled) return;
         var recipient = profile.ExceptionAlerts.EmailRecipient.Trim();
         var email = settings.Email;
         if (string.IsNullOrWhiteSpace(recipient) || string.IsNullOrWhiteSpace(email.SmtpHost) ||
             string.IsNullOrWhiteSpace(email.FromAddress)) return;
 
-        _manualLoginEmailSent = true;
+        lock (_connectionAlertSync)
+        {
+            if (_manualLoginEmailSent) return;
+            _manualLoginEmailSent = true;
+        }
         var account = string.IsNullOrWhiteSpace(profile.DisplayName) ? profile.LocalName : profile.DisplayName;
-        var body = $"【Telegram 控制台登录提醒】\n账户：{account}\n时间：{DateTime.Now:yyyy-MM-dd HH:mm:ss}\n状态：连接已确认无法自动恢复，需要手动重新登录。\n原因：{reason}";
+        var body = $"【Telegram 控制台连接提醒】\n账户：{account}\n时间：{DateTime.Now:yyyy-MM-dd HH:mm:ss}\n状态：{status}\n原因：{reason}";
         try
         {
-            await EmailNotificationService.SendAsync(email, recipient, "Telegram 账户需要重新登录", body);
-            _logger?.Info("Telegram.Connection", $"已向 {recipient} 发送账户重新登录邮件提醒");
+            await EmailNotificationService.SendAsync(email, recipient, subject, body);
+            _logger?.Info("Telegram.Connection", $"已向 {recipient} 发送账户连接邮件提醒：{subject}");
         }
         catch (Exception ex)
         {
-            _logger?.Warning("Telegram.Connection", "账户重新登录邮件提醒发送失败", ex);
+            lock (_connectionAlertSync) _manualLoginEmailSent = false;
+            _logger?.Warning("Telegram.Connection", $"账户连接邮件提醒发送失败：{subject}", ex);
         }
     }
 
@@ -1301,6 +1375,7 @@ internal sealed class AccountRuntime : IAsyncDisposable
 
     private void DisposeServices()
     {
+        CancelProlongedRecoveryAlert();
         if (_telegram is not null) _telegram.MessageReceived -= OnMessageReceived;
         if (_telegram is not null) _telegram.MessageDeleted -= OnMessageDeleted;
         if (_telegram is not null) _telegram.ConnectionStateChanged -= OnConnectionStateChanged;
