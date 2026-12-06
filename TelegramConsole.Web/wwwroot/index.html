@@ -89,6 +89,7 @@
           <button type="button" class="active" data-tool-panel="messageSearchTool">消息搜索与操作</button>
           <button type="button" data-tool-panel="serverScheduleTool">服务端定时消息</button>
           <button type="button" data-tool-panel="automationTool">自动化规则</button>
+          <button type="button" data-tool-panel="forwardedFilterTool">转发过滤</button>
           <button type="button" data-tool-panel="draftFolderTool">云草稿与文件夹</button>
         </div>
 
@@ -134,6 +135,38 @@
             <div class="dialog-actions"><button id="newAutomationRuleButton" type="button" class="secondary">新建</button><button type="submit" class="primary">保存规则</button></div>
           </form>
           <div class="panel table-wrap"><table><thead><tr><th>状态</th><th>名称</th><th>触发</th><th>匹配</th><th>动作</th><th>模板</th><th>操作</th></tr></thead><tbody id="automationRows"><tr><td colspan="7" class="muted">暂无自动化规则</td></tr></tbody></table></div>
+        </div>
+
+        <div id="forwardedFilterTool" class="tool-panel">
+          <form id="forwardedFilterForm" class="panel tools-form">
+            <input id="forwardedFilterId" type="hidden">
+            <div class="form-grid">
+              <label>规则名称<input id="forwardedFilterName" placeholder="例如：仅显示 Tridmate 和 2020" required></label>
+              <label>限定会话<select id="forwardedFilterChat" data-searchable data-search-placeholder="搜索限定会话"><option value="">不限会话</option></select></label>
+              <label class="check"><input id="forwardedFilterEnabled" type="checkbox" checked> 启用规则</label>
+            </div>
+            <div class="tools-columns">
+              <div class="panel tools-form forward-list-panel">
+                <div class="forward-panel-head"><h3>显示名单</h3><label class="check"><input id="allowListEnabled" type="checkbox"> 启用显示名单</label></div>
+                <label>选择用户（可多选）<select id="allowUserSelect" multiple data-searchable data-search-placeholder="搜索已知用户" data-empty-text="请选择用户"></select></label>
+                <div class="forward-inline-row"><button type="button" id="addAllowUserButton" class="secondary compact">添加用户</button><span class="muted-inline">可一次勾选多个用户</span></div>
+                <label>手动输入名称或数字 ID<input id="allowManualInput" placeholder="例如：Tridmate 或 12345678"></label>
+                <div class="forward-inline-row"><button type="button" id="addAllowManualButton" class="secondary compact">添加输入</button></div>
+                <ul id="allowEntries" class="forward-entry-list"><li class="muted">尚未添加</li></ul>
+              </div>
+              <div class="panel tools-form forward-list-panel">
+                <div class="forward-panel-head"><h3>过滤名单</h3><label class="check"><input id="excludeListEnabled" type="checkbox"> 启用过滤名单</label></div>
+                <label>选择用户（可多选）<select id="excludeUserSelect" multiple data-searchable data-search-placeholder="搜索已知用户" data-empty-text="请选择用户"></select></label>
+                <div class="forward-inline-row"><button type="button" id="addExcludeUserButton" class="secondary compact">添加用户</button><span class="muted-inline">可一次勾选多个用户</span></div>
+                <label>手动输入名称或数字 ID<input id="excludeManualInput" placeholder="例如：Dick Rhodes 或 12345678"></label>
+                <div class="forward-inline-row"><button type="button" id="addExcludeManualButton" class="secondary compact">添加输入</button></div>
+                <ul id="excludeEntries" class="forward-entry-list"><li class="muted">尚未添加</li></ul>
+              </div>
+            </div>
+            <div class="dialog-actions"><button type="button" id="newForwardedFilterButton" class="secondary">新建</button><button type="submit" class="primary">保存规则</button></div>
+            <p id="forwardedFilterHelp" class="muted-inline">请启用至少一个名单，提示会随你的选择变化。</p>
+          </form>
+          <div class="panel table-wrap"><table><thead><tr><th>状态</th><th>名称</th><th>会话</th><th>显示名单</th><th>过滤名单</th><th>操作</th></tr></thead><tbody id="forwardedFilterRows"><tr><td colspan="6" class="muted">暂无转发过滤规则</td></tr></tbody></table></div>
         </div>
 
         <div id="draftFolderTool" class="tool-panel">

@@ -26,6 +26,9 @@ logs/
 WTelegramClient/
 tg-sign-plus/
 
+# Local agent workspace data
+.workbuddy/
+
 # OS/editor files
 .DS_Store
 Thumbs.db

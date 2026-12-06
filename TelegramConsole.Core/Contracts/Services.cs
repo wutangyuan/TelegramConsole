@@ -91,6 +91,10 @@ public interface ITelegramService : IDisposable
     Task<IReadOnlyList<OutgoingMessageRecord>> QueryOutboxAsync(int limit = 200);
     Task RetryOutboxAsync(long recordId);
     void ConfigureAutomationRules(IReadOnlyList<AutomationRule> rules);
+    /// <summary>Known Telegram users from contacts and previously seen chats, for user pickers.</summary>
+    IReadOnlyList<TelegramUserOption> GetKnownUsers();
+    /// <summary>Configure forwarded-sender filters evaluated before a new message is displayed.</summary>
+    void ConfigureForwardedSenderFilters(IReadOnlyList<ForwardedSenderFilterRule> rules);
     Task<IReadOnlyList<MessageSearchResult>> SearchMessagesAsync(string query, DialogItem? dialog = null, int limit = 100);
     Task<IReadOnlyList<ForumTopicItem>> LoadForumTopicsAsync(DialogItem dialog);
     Task<ServerScheduledMessage> ScheduleServerMessageAsync(DialogItem dialog, string text, DateTime sendAt);

@@ -49,6 +49,7 @@ public sealed class TelegramService : ITelegramService
     private bool _disposed;
     private DateTimeOffset _nextOutboxCleanupAt = DateTimeOffset.MinValue;
     private IReadOnlyList<AutomationRule> _automationRules = [];
+    private IReadOnlyList<ForwardedSenderFilterRule> _forwardedSenderFilters = [];
 
     public bool IsLoggedIn => _client?.User is not null && !_client.Disconnected;
     public string OutboxDatabasePath => _outbox.DatabasePath;
@@ -573,6 +574,15 @@ public sealed class TelegramService : ITelegramService
 
     public void ConfigureAutomationRules(IReadOnlyList<AutomationRule> rules) =>
         _automationRules = rules.Where(x => x.Enabled).ToArray();
+
+    public void ConfigureForwardedSenderFilters(IReadOnlyList<ForwardedSenderFilterRule> rules) =>
+        _forwardedSenderFilters = rules.Where(x => x.Enabled).ToArray();
+
+    public IReadOnlyList<TelegramUserOption> GetKnownUsers() =>
+        (_manager?.Users.Values.OfType<User>().ToArray() ?? [])
+        .Select(x => new TelegramUserOption(x.id, DisplayName(x), x.username ?? "", x.IsBot))
+        .OrderBy(x => x.DisplayName, StringComparer.OrdinalIgnoreCase)
+        .ToArray();
 
     public async Task<IReadOnlyList<MessageSearchResult>> SearchMessagesAsync(
         string query, DialogItem? dialog = null, int limit = 100)
@@ -1195,7 +1205,10 @@ public sealed class TelegramService : ITelegramService
         };
         if (message is null) return;
 
-        await PublishMessageAsync(message, processAutomation: update is not UpdateEditMessage);
+        await PublishMessageAsync(
+            message,
+            processAutomation: update is not UpdateEditMessage,
+            applyForwardedFilter: update is UpdateNewMessage);
     }
 
     private async Task RepublishCachedMessageAsync(long chatId, int messageId, Action<TLMessage> update)
@@ -1205,7 +1218,7 @@ public sealed class TelegramService : ITelegramService
             message = _messageCache.FirstOrDefault(x => x.Key.ChatId == chatId && x.Key.MessageId == messageId).Value;
         if (message is null) return;
         update(message);
-        await PublishMessageAsync(message, processAutomation: false);
+        await PublishMessageAsync(message, processAutomation: false, applyForwardedFilter: false);
     }
 
     private void PublishDeletedMessages(IEnumerable<int> messageIds, string? knownKind = null, long knownChatId = 0)
@@ -1253,7 +1266,8 @@ public sealed class TelegramService : ITelegramService
     private async Task PublishMessageAsync(
         TLMessage message,
         DialogItem? fallback = null,
-        bool processAutomation = true)
+        bool processAutomation = true,
+        bool applyForwardedFilter = true)
     {
         var peerInfo = _manager?.UserOrChat(message.peer_id);
         var isGroup = peerInfo is ChatBase || fallback?.IsGroup == true;
@@ -1281,8 +1295,11 @@ public sealed class TelegramService : ITelegramService
         };
         var dialog = new DialogItem(chatName, message.peer_id.ID, chatKind, isGroup, Category: category);
         var replyMessage = await ResolveReplyMessageAsync(message, dialog);
-        CacheMessage(chatKind, message.peer_id.ID, message);
         var line = ToChatLine(message, dialog, replyMessage);
+        if (applyForwardedFilter && !line.IsOutgoing && line.MessageId > 0 &&
+            await ApplyForwardedSenderFilterAsync(line, dialog))
+            return;
+        CacheMessage(chatKind, message.peer_id.ID, message);
         MessageReceived?.Invoke(line);
         await IndexMessagesAsync([line]);
         if (processAutomation && !line.IsOutgoing) await ProcessAutomationRulesAsync(line);
@@ -1357,7 +1374,8 @@ public sealed class TelegramService : ITelegramService
             message.flags.HasFlag(TLMessage.Flags.has_edit_date),
             message.flags.HasFlag(TLMessage.Flags.pinned),
             ForwardedFrom(message.fwd_from), message.post_author ?? "", message.views, message.forwards,
-            message.grouped_id, ReactionsOf(message.reactions), false, senderId, senderIsBot);
+            message.grouped_id, ReactionsOf(message.reactions), false, senderId, senderIsBot,
+            message.fwd_from?.from_id?.ID ?? 0);
     }
 
     private string ForwardedFrom(MessageFwdHeader? header)
@@ -1593,6 +1611,65 @@ public sealed class TelegramService : ITelegramService
         if (string.IsNullOrWhiteSpace(sanitized)) sanitized = "media";
         return sanitized.Length <= 120 ? sanitized : sanitized[..120];
     }
+
+    private async Task<bool> ApplyForwardedSenderFilterAsync(ChatLine line, DialogItem dialog)
+    {
+        if (string.IsNullOrWhiteSpace(line.ForwardedFrom)) return false;
+
+        foreach (var rule in _forwardedSenderFilters)
+        {
+            if (rule.ChatId is long chatId && line.ChatId != chatId) continue;
+            var allow = rule.AllowList;
+            var exclude = rule.ExcludeList;
+            var allowActive = allow?.Enabled == true && allow.Senders.Count > 0;
+            var excludeActive = exclude?.Enabled == true && exclude.Senders.Count > 0;
+            if (!allowActive && !excludeActive) continue;
+
+            var inAllow = allowActive && allow!.Senders.Any(x =>
+                ForwardedSenderMatches(x, line.ForwardedFrom, line.ForwardedSenderId));
+            var inExclude = excludeActive && exclude!.Senders.Any(x =>
+                ForwardedSenderMatches(x, line.ForwardedFrom, line.ForwardedSenderId));
+            var keep = (!allowActive || inAllow) && (!excludeActive || !inExclude);
+            if (keep) continue;
+
+            try
+            {
+                await DeleteMessagesAsync(dialog, [line.MessageId], revoke: true);
+                _logger.Info("ForwardedFilter",
+                    $"规则“{rule.Name}”已删除消息：{dialog.Name}/{line.MessageId}，转发自 {line.ForwardedFrom}（ID {line.ForwardedSenderId}）");
+                AutomationActivity?.Invoke($"转发过滤规则“{rule.Name}”已删除消息 {line.MessageId}");
+                return true;
+            }
+            catch (Exception ex)
+            {
+                // 群组中删除他人消息需要管理员权限；失败时保留显示，避免静默丢失消息。
+                _logger.Warning("ForwardedFilter",
+                    $"规则“{rule.Name}”删除消息失败：{dialog.Name}/{line.MessageId}，转发自 {line.ForwardedFrom}", ex);
+                AutomationActivity?.Invoke($"转发过滤规则“{rule.Name}”删除失败：{ex.Message}");
+            }
+        }
+        return false;
+    }
+
+    private static bool ForwardedSenderMatches(ForwardedSenderEntry entry, string displayName, long senderId)
+    {
+        // 双方都有 ID 时以 ID 为准，避免同名用户误命中。
+        if (entry.UserId != 0 && senderId != 0) return entry.UserId == senderId;
+
+        var text = (entry.Text ?? "").Trim();
+        if (text.Length == 0) return false;
+        // 手动输入的数字按 ID 匹配；但 Telegram 没有提供来源 ID 时，
+        // 纯数字也可能是显示名（如 “2020”），此时回退到显示名匹配。
+        if (senderId != 0 && long.TryParse(text, out var typedId) && typedId != 0)
+            return typedId == senderId;
+        return string.Equals(
+            NormalizeForwardedName(text), NormalizeForwardedName(displayName),
+            StringComparison.OrdinalIgnoreCase);
+    }
+
+    private static string NormalizeForwardedName(string value) =>
+        string.Join(' ', (value ?? "")
+            .Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries));
 
     private async Task ProcessAutomationRulesAsync(ChatLine line)
     {

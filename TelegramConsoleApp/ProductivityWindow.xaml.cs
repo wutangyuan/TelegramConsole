@@ -15,6 +15,9 @@ public partial class ProductivityWindow : Window
     private readonly AppSettings _settings;
     private readonly IAppLogger _logger;
     private Guid? _editingRuleId;
+    private Guid? _editingForwardFilterId;
+    private List<ForwardedSenderEntryRow> _allowEntries = [];
+    private List<ForwardedSenderEntryRow> _excludeEntries = [];
 
     public ProductivityWindow(
         ITelegramService telegram,
@@ -41,6 +44,7 @@ public partial class ProductivityWindow : Window
         RuleActionBox.SelectedIndex = 2;
         ServerScheduleDatePicker.SelectedDate = DateTime.Today.AddDays(1);
         RenderRules();
+        InitializeForwardedFilterUi();
     }
 
     private void BindDialogs(IReadOnlyList<DialogItem> dialogs, bool selectFirstWhenEmpty)
@@ -51,6 +55,7 @@ public partial class ProductivityWindow : Window
         var selectedForward = ForwardTargetBox.SelectedItem as DialogItem;
         var selectedRuleTarget = RuleTargetBox.SelectedItem as DialogItem;
         var selectedRuleChat = (RuleChatBox.SelectedItem as SearchScope)?.Dialog;
+        var selectedForwardChat = (ForwardFilterChatBox.SelectedItem as SearchScope)?.Dialog;
         _dialogs = dialogs;
         var scopes = new[] { new SearchScope(LocalizationManager.Get("AllDialogs"), null) }
             .Concat(dialogs.Select(x => new SearchScope(x.DisplayName, x))).ToArray();
@@ -61,12 +66,14 @@ public partial class ProductivityWindow : Window
         ForwardTargetBox.ItemsSource = dialogs;
         RuleTargetBox.ItemsSource = dialogs;
         RuleChatBox.ItemsSource = scopes;
+        ForwardFilterChatBox.ItemsSource = scopes;
         RestoreSelection(SearchScopeBox, scopes, selectedSearch, selectFirstWhenEmpty);
         RestoreSelection(ServerScheduleDialogBox, dialogs, selectedSchedule, selectFirstWhenEmpty);
         RestoreSelection(DraftDialogBox, dialogs, selectedDraft, selectFirstWhenEmpty);
         RestoreSelection(ForwardTargetBox, dialogs, selectedForward, selectFirstWhenEmpty);
         RestoreSelection(RuleTargetBox, dialogs, selectedRuleTarget, selectFirstWhenEmpty);
         RestoreSelection(RuleChatBox, scopes, selectedRuleChat, selectFirstWhenEmpty);
+        RestoreSelection(ForwardFilterChatBox, scopes, selectedForwardChat, selectFirstWhenEmpty);
     }
 
     private static void RestoreSelection(System.Windows.Controls.Primitives.Selector selector, IEnumerable<DialogItem> items, DialogItem? selected, bool selectFirstWhenEmpty)
@@ -381,6 +388,224 @@ public partial class ProductivityWindow : Window
         }
     }
 
+    private void InitializeForwardedFilterUi()
+    {
+        RefreshKnownUsers();
+        ClearForwardedFilterEditor();
+        RenderForwardedFilters();
+    }
+
+    private void ForwardedListEnabled_Changed(object sender, RoutedEventArgs e) => UpdateForwardedFilterHelp();
+
+    private void UpdateForwardedFilterHelp()
+    {
+        var allow = AllowListEnabledBox.IsChecked == true;
+        var exclude = ExcludeListEnabledBox.IsChecked == true;
+        var key = !allow && !exclude ? "ForwardedHelpNone"
+            : allow && !exclude ? "ForwardedHelpAllowOnly"
+            : !allow && exclude ? "ForwardedHelpExcludeOnly"
+            : "ForwardedHelpBoth";
+        ForwardedFilterHelpText.Text = LocalizationManager.Get(key);
+    }
+
+    private void RefreshKnownUsers()
+    {
+        IReadOnlyList<TelegramUserOption> users = [];
+        try { users = _telegram.GetKnownUsers(); }
+        catch (Exception ex) { _logger.Warning("Productivity", "读取已知用户失败", ex); }
+        AllowUserBox.ItemsSource = users;
+        ExcludeUserBox.ItemsSource = users;
+    }
+
+    private void ClearForwardedFilterEditor()
+    {
+        _editingForwardFilterId = null;
+        ForwardFilterNameBox.Clear();
+        ForwardFilterEnabledBox.IsChecked = true;
+        ForwardFilterChatBox.SelectedIndex = 0;
+        AllowListEnabledBox.IsChecked = false;
+        ExcludeListEnabledBox.IsChecked = false;
+        AllowManualBox.Clear();
+        ExcludeManualBox.Clear();
+        _allowEntries = [];
+        _excludeEntries = [];
+        AllowEntriesList.ItemsSource = _allowEntries;
+        ExcludeEntriesList.ItemsSource = _excludeEntries;
+        UpdateForwardedFilterHelp();
+    }
+
+    private void RenderForwardedFilters() => ForwardedFilterList.ItemsSource = _account.ForwardedSenderFilters
+        .Select(x => new ForwardedFilterRow(
+            x.Id,
+            x.Enabled ? LocalizationManager.Get("Enabled") : LocalizationManager.Get("Disabled"),
+            x.Name,
+            string.IsNullOrWhiteSpace(x.ChatTitle) ? LocalizationManager.Get("AllDialogs") : x.ChatTitle,
+            FormatForwardedList(x.AllowList),
+            FormatForwardedList(x.ExcludeList)))
+        .ToArray();
+
+    private static string FormatForwardedList(ForwardedSenderList? list)
+    {
+        if (list is null || !list.Enabled || list.Senders.Count == 0)
+            return LocalizationManager.Get("Disabled");
+        return string.Join("、", list.Senders.Select(x =>
+            x.UserId != 0 ? $"{x.Text} ({x.UserId})" : x.Text));
+    }
+
+    private void AddAllowUser_Click(object sender, RoutedEventArgs e) =>
+        AddPickedForwardedUser(AllowUserBox, _allowEntries, AllowEntriesList);
+
+    private void AddExcludeUser_Click(object sender, RoutedEventArgs e) =>
+        AddPickedForwardedUser(ExcludeUserBox, _excludeEntries, ExcludeEntriesList);
+
+    private void AddAllowManual_Click(object sender, RoutedEventArgs e) =>
+        AddManualForwardedUser(AllowManualBox, _allowEntries, AllowEntriesList);
+
+    private void AddExcludeManual_Click(object sender, RoutedEventArgs e) =>
+        AddManualForwardedUser(ExcludeManualBox, _excludeEntries, ExcludeEntriesList);
+
+    private void RemoveAllowEntry_Click(object sender, RoutedEventArgs e) =>
+        RemoveForwardedEntries(_allowEntries, AllowEntriesList);
+
+    private void RemoveExcludeEntry_Click(object sender, RoutedEventArgs e) =>
+        RemoveForwardedEntries(_excludeEntries, ExcludeEntriesList);
+
+    private static void AddPickedForwardedUser(
+        System.Windows.Controls.ComboBox picker,
+        List<ForwardedSenderEntryRow> entries,
+        System.Windows.Controls.ListBox list)
+    {
+        if (picker.SelectedItem is not TelegramUserOption user)
+        {
+            ShowError(LocalizationManager.Get("SelectUser"));
+            return;
+        }
+        entries.Add(new ForwardedSenderEntryRow(new ForwardedSenderEntry
+        {
+            UserId = user.Id,
+            Text = user.DisplayName
+        }));
+        list.ItemsSource = entries.ToArray();
+    }
+
+    private static void AddManualForwardedUser(
+        System.Windows.Controls.TextBox input,
+        List<ForwardedSenderEntryRow> entries,
+        System.Windows.Controls.ListBox list)
+    {
+        var text = input.Text.Trim();
+        if (text.Length == 0)
+        {
+            ShowError(LocalizationManager.Get("ManualEntryRequired"));
+            return;
+        }
+        var userId = long.TryParse(text, out var parsed) && parsed > 0 ? parsed : 0;
+        entries.Add(new ForwardedSenderEntryRow(new ForwardedSenderEntry
+        {
+            UserId = userId,
+            Text = userId != 0 ? parsed.ToString() : text
+        }));
+        input.Clear();
+        list.ItemsSource = entries.ToArray();
+    }
+
+    private static void RemoveForwardedEntries(
+        List<ForwardedSenderEntryRow> entries,
+        System.Windows.Controls.ListBox list)
+    {
+        foreach (var row in list.SelectedItems.Cast<ForwardedSenderEntryRow>().ToArray()) entries.Remove(row);
+        list.ItemsSource = entries.ToArray();
+    }
+
+    private void SaveForwardedFilter_Click(object sender, RoutedEventArgs e)
+    {
+        try
+        {
+            var name = ForwardFilterNameBox.Text.Trim();
+            if (name.Length == 0) throw new InvalidOperationException(LocalizationManager.Get("RuleNameRequired"));
+            var scope = ForwardFilterChatBox.SelectedItem as SearchScope;
+            var rule = _editingForwardFilterId is Guid id
+                ? _account.ForwardedSenderFilters.First(x => x.Id == id)
+                : new ForwardedSenderFilterRule();
+            rule.Name = name;
+            rule.Enabled = ForwardFilterEnabledBox.IsChecked == true;
+            rule.ChatId = scope?.Dialog?.Id;
+            rule.ChatTitle = scope?.Dialog?.Name ?? "";
+            rule.AllowList = new ForwardedSenderList
+            {
+                Enabled = AllowListEnabledBox.IsChecked == true,
+                Senders = _allowEntries.Select(x => x.Entry).ToList()
+            };
+            rule.ExcludeList = new ForwardedSenderList
+            {
+                Enabled = ExcludeListEnabledBox.IsChecked == true,
+                Senders = _excludeEntries.Select(x => x.Entry).ToList()
+            };
+            ValidateForwardedList(rule.AllowList, LocalizationManager.Get("AllowList"));
+            ValidateForwardedList(rule.ExcludeList, LocalizationManager.Get("ExcludeList"));
+            if (_editingForwardFilterId is null) _account.ForwardedSenderFilters.Add(rule);
+            _store.SaveAccount(_account);
+            _telegram.ConfigureForwardedSenderFilters(_account.ForwardedSenderFilters);
+            ClearForwardedFilterEditor();
+            RenderForwardedFilters();
+        }
+        catch (Exception ex) { ShowError(UserMessageFormatter.From(ex)); }
+    }
+
+    private static void ValidateForwardedList(ForwardedSenderList list, string label)
+    {
+        if (!list.Enabled) return;
+        if (list.Senders.Count == 0)
+            throw new InvalidOperationException(string.Format(
+                LocalizationManager.Get("ForwardedListRequired"), label));
+    }
+
+    private void LoadForwardedFilter_Click(object sender, RoutedEventArgs e)
+    {
+        if (ForwardedFilterList.SelectedItem is not ForwardedFilterRow row)
+        {
+            ShowError(LocalizationManager.Get("SelectRule"));
+            return;
+        }
+        var rule = _account.ForwardedSenderFilters.First(x => x.Id == row.Id);
+        _editingForwardFilterId = rule.Id;
+        ForwardFilterNameBox.Text = rule.Name;
+        ForwardFilterEnabledBox.IsChecked = rule.Enabled;
+        ForwardFilterChatBox.SelectedItem = ForwardFilterChatBox.Items.Cast<SearchScope>()
+            .FirstOrDefault(x => x.Dialog?.Id == rule.ChatId) ?? ForwardFilterChatBox.Items[0];
+        AllowListEnabledBox.IsChecked = rule.AllowList?.Enabled == true;
+        ExcludeListEnabledBox.IsChecked = rule.ExcludeList?.Enabled == true;
+        _allowEntries = (rule.AllowList?.Senders ?? []).Select(x => new ForwardedSenderEntryRow(x)).ToList();
+        _excludeEntries = (rule.ExcludeList?.Senders ?? []).Select(x => new ForwardedSenderEntryRow(x)).ToList();
+        AllowEntriesList.ItemsSource = _allowEntries;
+        ExcludeEntriesList.ItemsSource = _excludeEntries;
+        UpdateForwardedFilterHelp();
+    }
+
+    private void DeleteForwardedFilter_Click(object sender, RoutedEventArgs e)
+    {
+        if (ForwardedFilterList.SelectedItem is not ForwardedFilterRow row)
+        {
+            ShowError(LocalizationManager.Get("SelectRule"));
+            return;
+        }
+        _account.ForwardedSenderFilters.RemoveAll(x => x.Id == row.Id);
+        _store.SaveAccount(_account);
+        _telegram.ConfigureForwardedSenderFilters(_account.ForwardedSenderFilters);
+        ClearForwardedFilterEditor();
+        RenderForwardedFilters();
+    }
+
+    private void ToggleForwardedFilter_DoubleClick(object sender, MouseButtonEventArgs e)
+    {
+        if (ForwardedFilterList.SelectedItem is not ForwardedFilterRow row) return;
+        var rule = _account.ForwardedSenderFilters.First(x => x.Id == row.Id);
+        rule.Enabled = !rule.Enabled;
+        _store.SaveAccount(_account);
+        _telegram.ConfigureForwardedSenderFilters(_account.ForwardedSenderFilters);
+        RenderForwardedFilters();
+    }
+
     private static void ShowError(string message) => System.Windows.MessageBox.Show(
         message, LocalizationManager.Get("OperationFailed"), MessageBoxButton.OK, MessageBoxImage.Error);
 
@@ -389,5 +614,12 @@ public partial class ProductivityWindow : Window
         string TimeText, string Sender, string Text, bool IsOutgoing, int? TopicId, string TopicText, string Source);
     private sealed record ServerScheduleRow(long ChatId, string ChatKind, string ChatTitle, int MessageId, string SendAtText, string Text);
     private sealed record RuleRow(Guid Id, string EnabledText, string Name, string TriggerText, string Pattern, string ActionText, string Template);
+    private sealed record ForwardedFilterRow(Guid Id, string EnabledText, string Name, string ChatTitle, string AllowText, string ExcludeText);
+    private sealed class ForwardedSenderEntryRow
+    {
+        public ForwardedSenderEntryRow(ForwardedSenderEntry entry) => Entry = entry;
+        public ForwardedSenderEntry Entry { get; }
+        public string Label => Entry.UserId != 0 ? $"{Entry.Text} ({Entry.UserId})" : Entry.Text;
+    }
     private sealed record EnumOption<T>(T Value, string Name) where T : struct, Enum;
 }

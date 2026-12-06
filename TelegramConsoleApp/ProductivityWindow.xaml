@@ -153,6 +153,66 @@
                 </Grid>
             </TabItem>
 
+            <TabItem Header="{DynamicResource ForwardedSenderFilter}">
+                <Grid Margin="10">
+                    <Grid.RowDefinitions><RowDefinition Height="44"/><RowDefinition Height="*"/><RowDefinition Height="30"/><RowDefinition Height="150"/></Grid.RowDefinitions>
+                    <Grid>
+                        <Grid.ColumnDefinitions><ColumnDefinition Width="70"/><ColumnDefinition Width="180"/><ColumnDefinition Width="80"/><ColumnDefinition Width="180"/><ColumnDefinition Width="70"/><ColumnDefinition Width="80"/><ColumnDefinition Width="80"/><ColumnDefinition Width="80"/></Grid.ColumnDefinitions>
+                        <TextBlock Text="{DynamicResource Name}" VerticalAlignment="Center"/>
+                        <TextBox x:Name="ForwardFilterNameBox" Grid.Column="1" VerticalAlignment="Center"/>
+                        <TextBlock Grid.Column="2" Text="{DynamicResource LimitChat}" VerticalAlignment="Center" Margin="8,0"/>
+                        <ComboBox x:Name="ForwardFilterChatBox" Grid.Column="3" DisplayMemberPath="Name" VerticalAlignment="Center" local:SearchableComboBoxBehavior.IsEnabled="True"/>
+                        <CheckBox x:Name="ForwardFilterEnabledBox" Grid.Column="4" Content="{DynamicResource Enabled}" VerticalAlignment="Center" IsChecked="True"/>
+                        <Button Grid.Column="5" Content="{DynamicResource Save}" VerticalAlignment="Center" Margin="4,0" Click="SaveForwardedFilter_Click"/>
+                        <Button Grid.Column="6" Content="{DynamicResource LoadSelected}" VerticalAlignment="Center" Margin="4,0" Click="LoadForwardedFilter_Click"/>
+                        <Button Grid.Column="7" Content="{DynamicResource DeleteSelected}" VerticalAlignment="Center" Margin="4,0" Click="DeleteForwardedFilter_Click"/>
+                    </Grid>
+                    <Grid Grid.Row="1">
+                        <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="12"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+                        <GroupBox Header="{DynamicResource AllowList}" Padding="8">
+                            <Grid>
+                                <Grid.RowDefinitions><RowDefinition Height="28"/><RowDefinition Height="34"/><RowDefinition Height="*"/><RowDefinition Height="34"/></Grid.RowDefinitions>
+                                <CheckBox x:Name="AllowListEnabledBox" Content="{DynamicResource ListEnabled}" VerticalAlignment="Center" Checked="ForwardedListEnabled_Changed" Unchecked="ForwardedListEnabled_Changed"/>
+                                <Grid Grid.Row="1">
+                                    <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="70"/><ColumnDefinition Width="*"/><ColumnDefinition Width="70"/></Grid.ColumnDefinitions>
+                                    <ComboBox x:Name="AllowUserBox" DisplayMemberPath="PickerLabel" VerticalAlignment="Center" Margin="0,0,6,0" local:SearchableComboBoxBehavior.IsEnabled="True"/>
+                                    <Button Grid.Column="1" Content="{DynamicResource AddEntry}" VerticalAlignment="Center" Click="AddAllowUser_Click"/>
+                                    <TextBox x:Name="AllowManualBox" Grid.Column="2" VerticalAlignment="Center" Margin="6,0" ToolTip="{DynamicResource ManualEntryHint}"/>
+                                    <Button Grid.Column="3" Content="{DynamicResource AddEntry}" VerticalAlignment="Center" Click="AddAllowManual_Click"/>
+                                </Grid>
+                                <ListBox x:Name="AllowEntriesList" Grid.Row="2" DisplayMemberPath="Label" SelectionMode="Extended"/>
+                                <Button Grid.Row="3" Content="{DynamicResource RemoveSelected}" HorizontalAlignment="Left" Click="RemoveAllowEntry_Click"/>
+                            </Grid>
+                        </GroupBox>
+                        <GroupBox Grid.Column="2" Header="{DynamicResource ExcludeList}" Padding="8">
+                            <Grid>
+                                <Grid.RowDefinitions><RowDefinition Height="28"/><RowDefinition Height="34"/><RowDefinition Height="*"/><RowDefinition Height="34"/></Grid.RowDefinitions>
+                                <CheckBox x:Name="ExcludeListEnabledBox" Content="{DynamicResource ListEnabled}" VerticalAlignment="Center" Checked="ForwardedListEnabled_Changed" Unchecked="ForwardedListEnabled_Changed"/>
+                                <Grid Grid.Row="1">
+                                    <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="70"/><ColumnDefinition Width="*"/><ColumnDefinition Width="70"/></Grid.ColumnDefinitions>
+                                    <ComboBox x:Name="ExcludeUserBox" DisplayMemberPath="PickerLabel" VerticalAlignment="Center" Margin="0,0,6,0" local:SearchableComboBoxBehavior.IsEnabled="True"/>
+                                    <Button Grid.Column="1" Content="{DynamicResource AddEntry}" VerticalAlignment="Center" Click="AddExcludeUser_Click"/>
+                                    <TextBox x:Name="ExcludeManualBox" Grid.Column="2" VerticalAlignment="Center" Margin="6,0" ToolTip="{DynamicResource ManualEntryHint}"/>
+                                    <Button Grid.Column="3" Content="{DynamicResource AddEntry}" VerticalAlignment="Center" Click="AddExcludeManual_Click"/>
+                                </Grid>
+                                <ListBox x:Name="ExcludeEntriesList" Grid.Row="2" DisplayMemberPath="Label" SelectionMode="Extended"/>
+                                <Button Grid.Row="3" Content="{DynamicResource RemoveSelected}" HorizontalAlignment="Left" Click="RemoveExcludeEntry_Click"/>
+                            </Grid>
+                        </GroupBox>
+                    </Grid>
+                    <TextBlock x:Name="ForwardedFilterHelpText" Grid.Row="2" Foreground="#64748B" VerticalAlignment="Center" Margin="4,0"/>
+                    <ListView x:Name="ForwardedFilterList" Grid.Row="3" SelectionMode="Single" MouseDoubleClick="ToggleForwardedFilter_DoubleClick">
+                        <ListView.View><GridView>
+                            <GridViewColumn Header="{DynamicResource Status}" Width="70" DisplayMemberBinding="{Binding EnabledText}"/>
+                            <GridViewColumn Header="{DynamicResource Name}" Width="150" DisplayMemberBinding="{Binding Name}"/>
+                            <GridViewColumn Header="{DynamicResource LimitChat}" Width="180" DisplayMemberBinding="{Binding ChatTitle}"/>
+                            <GridViewColumn Header="{DynamicResource AllowList}" Width="260" DisplayMemberBinding="{Binding AllowText}"/>
+                            <GridViewColumn Header="{DynamicResource ExcludeList}" Width="260" DisplayMemberBinding="{Binding ExcludeText}"/>
+                        </GridView></ListView.View>
+                    </ListView>
+                </Grid>
+            </TabItem>
+
             <TabItem Header="{DynamicResource DraftsAndFolders}">
                 <Grid Margin="10">
                     <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="12"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>

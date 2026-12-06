@@ -38,6 +38,43 @@ public sealed class AccountProfile
     public List<AiAutoReplyRule> AiAutoReplyRules { get; set; } = [];
     /// <summary>Opt-in conversations whose messages are persisted for later search.</summary>
     public List<ConversationArchiveRule> ConversationArchiveRules { get; set; } = [];
+    /// <summary>Independent forwarded-sender filters applied before messages are displayed.</summary>
+    public List<ForwardedSenderFilterRule> ForwardedSenderFilters { get; set; } = [];
+}
+
+/// <summary>A user selected from known contacts/chats, or typed manually as a name or numeric ID.</summary>
+public sealed class ForwardedSenderEntry
+{
+    public long UserId { get; set; }
+    public string Text { get; set; } = "";
+}
+
+public sealed class ForwardedSenderList
+{
+    public bool Enabled { get; set; }
+    public List<ForwardedSenderEntry> Senders { get; set; } = [];
+}
+
+/// <summary>
+/// Filters forwarded messages in one dialog. When both lists are enabled, a message is kept only
+/// when its source is in the allow list and not in the exclude list.
+/// </summary>
+public sealed class ForwardedSenderFilterRule
+{
+    public Guid Id { get; set; } = Guid.NewGuid();
+    public bool Enabled { get; set; } = true;
+    public string Name { get; set; } = "转发过滤";
+    public long? ChatId { get; set; }
+    public string ChatTitle { get; set; } = "";
+    public ForwardedSenderList AllowList { get; set; } = new();
+    public ForwardedSenderList ExcludeList { get; set; } = new();
+}
+
+public sealed record TelegramUserOption(long Id, string DisplayName, string Username, bool IsBot)
+{
+    public string PickerLabel => string.IsNullOrWhiteSpace(Username)
+        ? $"@{DisplayName} ({Id})"
+        : $"@{Username} · {DisplayName} ({Id})";
 }
 
 public sealed class AiAssistantSettings

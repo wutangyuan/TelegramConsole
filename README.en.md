@@ -30,6 +30,7 @@ See the [UI Gallery](docs/SCREENSHOTS.md) for a description of every tab. Publis
 - Interval conversation analysis: waits until a configurable message minimum is reached, generates a digest, and sends it to a target chat.
 - Reliable encrypted outbox with duplicate-send prevention and manual confirmation for unknown results.
 - Message search, reply/quote/forward/edit/delete actions, server scheduled messages, cloud drafts, and chat folders.
+- Forwarded-sender filtering: configure per-account allow/exclude lists and automatically delete matching forwarded messages before they are displayed; available in both Web and WPF.
 - Configurable keyword, regular-expression, mention, chat, sender, and automation rules.
 - log4net runtime logs and a SQLite exception center. Only real exceptions are stored.
 - SOCKS5 proxy support (default `127.0.0.1:7890`) with TCP keep-alive for proxy connections.
@@ -37,6 +38,16 @@ See the [UI Gallery](docs/SCREENSHOTS.md) for a description of every tab. Publis
 - Session, task, exception, and media data are isolated per Telegram account. Local settings are protected with Windows DPAPI.
 - AI is configured globally and enabled per account. OpenAI, DeepSeek, Ollama, and other OpenAI-compatible services are executed through the Microsoft Agent Framework (MAF) agent pipeline for summaries, reply drafts, interval analysis, and configurable group-member auto replies.
 - The NAS web console provides the same resource metrics and supports stable incremental refresh of the latest 300 messages, quote replies, edits, recalls, and reactions.
+
+## Forwarded-sender filtering
+
+`Tools → Forwarded filter` keeps only forwarded messages from configured sources, or deletes forwarded messages from configured sources. Rules are saved per account and can be scoped to one conversation or applied to all conversations.
+
+- The allow list and exclude list have independent switches. When both are enabled, only forwards that are in the allow list and not in the exclude list are kept.
+- Entries can be picked from known users or typed manually as a display name or numeric Telegram ID. Matching prefers Telegram User ID and falls back to display name when no source ID is available, including numeric names such as `2020`.
+- Filtering runs before a new message is displayed, cached, or indexed. A successful deletion suppresses the message; a failed deletion keeps the message and writes a warning to the log.
+- Web: `Tools → Forwarded filter`. WPF: `Productivity → Forwarded filter`.
+- Deleting other people's messages in a group requires admin rights for the current account. Private chats with bots usually allow deletion directly.
 
 ## Key screens
 

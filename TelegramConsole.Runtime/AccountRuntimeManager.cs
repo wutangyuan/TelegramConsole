@@ -141,6 +141,12 @@ public sealed class AccountRuntimeManager : IAsyncDisposable
     public IReadOnlyList<AutomationRule> GetAutomationRules(Guid id) => Get(id).GetAutomationRules();
     public void UpsertAutomationRule(Guid id, AutomationRule rule) => Get(id).UpsertAutomationRule(rule);
     public void DeleteAutomationRule(Guid id, Guid ruleId) => Get(id).DeleteAutomationRule(ruleId);
+    public IReadOnlyList<TelegramUserOption> GetKnownUsers(Guid id) => Get(id).GetKnownUsers();
+    public IReadOnlyList<ForwardedSenderFilterRule> GetForwardedSenderFilters(Guid id) =>
+        Get(id).GetForwardedSenderFilters();
+    public void UpsertForwardedSenderFilter(Guid id, ForwardedSenderFilterRule rule) =>
+        Get(id).UpsertForwardedSenderFilter(rule);
+    public void DeleteForwardedSenderFilter(Guid id, Guid ruleId) => Get(id).DeleteForwardedSenderFilter(ruleId);
     public IReadOnlyList<ConversationArchiveRule> GetConversationArchiveRules(Guid id) =>
         Get(id).GetConversationArchiveRules();
     public Task UpsertConversationArchiveRuleAsync(Guid id, ConversationArchiveRule rule, int backfillLimit = 0) =>
@@ -528,6 +534,7 @@ internal sealed class AccountRuntime : IAsyncDisposable
             _logger?.Warning("AccountRuntime", "登录成功，但预加载会话失败；稍后可从页面重试", ex);
         }
         _telegram.ConfigureAutomationRules(_profile.AutomationRules);
+        _telegram.ConfigureForwardedSenderFilters(_profile.ForwardedSenderFilters);
         await _scheduler.ActivateAccountAsync(_profile);
         await _intervalChatAutomation!.ActivateAccountAsync(_profile);
         await _scheduler.RunDueTasksAsync();
@@ -1139,6 +1146,60 @@ internal sealed class AccountRuntime : IAsyncDisposable
         profile.AutomationRules.RemoveAll(x => x.Id == ruleId);
         _store.SaveAccount(profile);
         _telegram!.ConfigureAutomationRules(profile.AutomationRules);
+    }
+
+    public IReadOnlyList<TelegramUserOption> GetKnownUsers()
+    {
+        EnsureOnline();
+        return _telegram!.GetKnownUsers();
+    }
+
+    public IReadOnlyList<ForwardedSenderFilterRule> GetForwardedSenderFilters()
+    {
+        if (_profile is not null) return _profile.ForwardedSenderFilters.ToArray();
+        return Definition.TelegramUserId != 0 &&
+               _store.Load().Accounts.TryGetValue(Definition.TelegramUserId, out var profile)
+            ? profile.ForwardedSenderFilters.ToArray()
+            : [];
+    }
+
+    public void UpsertForwardedSenderFilter(ForwardedSenderFilterRule rule)
+    {
+        EnsureOnline();
+        var profile = _profile ?? throw new InvalidOperationException("账户配置尚未加载");
+        if (string.IsNullOrWhiteSpace(rule.Name)) throw new ArgumentException("规则名称不能为空");
+        rule.Name = rule.Name.Trim();
+        rule.ChatTitle = rule.ChatTitle?.Trim() ?? "";
+        rule.AllowList ??= new ForwardedSenderList();
+        rule.ExcludeList ??= new ForwardedSenderList();
+        NormalizeForwardedSenderList(rule.AllowList, "显示名单");
+        NormalizeForwardedSenderList(rule.ExcludeList, "过滤名单");
+        var index = profile.ForwardedSenderFilters.FindIndex(x => x.Id == rule.Id);
+        if (index < 0) profile.ForwardedSenderFilters.Add(rule); else profile.ForwardedSenderFilters[index] = rule;
+        _store.SaveAccount(profile);
+        _telegram!.ConfigureForwardedSenderFilters(profile.ForwardedSenderFilters);
+    }
+
+    public void DeleteForwardedSenderFilter(Guid ruleId)
+    {
+        EnsureOnline();
+        var profile = _profile ?? throw new InvalidOperationException("账户配置尚未加载");
+        profile.ForwardedSenderFilters.RemoveAll(x => x.Id == ruleId);
+        _store.SaveAccount(profile);
+        _telegram!.ConfigureForwardedSenderFilters(profile.ForwardedSenderFilters);
+    }
+
+    private static void NormalizeForwardedSenderList(ForwardedSenderList list, string label)
+    {
+        list.Senders = (list.Senders ?? [])
+            .Where(x => x is not null)
+            .Select(x => new ForwardedSenderEntry { UserId = x.UserId, Text = (x.Text ?? "").Trim() })
+            .Where(x => x.UserId != 0 || x.Text.Length > 0)
+            .GroupBy(x => x.UserId != 0 ? $"id:{x.UserId}" : $"text:{x.Text}")
+            .Select(x => x.First())
+            .ToList();
+        if (list.Enabled && list.Senders.Count == 0)
+            throw new ArgumentException($"启用{label}时，请至少选择一个用户或输入一个名称/ID");
     }
 
     public IReadOnlyList<ConversationArchiveRule> GetConversationArchiveRules()

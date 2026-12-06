@@ -416,6 +416,20 @@ api.MapDelete("/accounts/{id:guid}/automation-rules/{ruleId:guid}", (Guid id, Gu
     manager.DeleteAutomationRule(id, ruleId);
     return Results.NoContent();
 });
+api.MapGet("/accounts/{id:guid}/known-users", (Guid id, AccountRuntimeManager manager) =>
+    Results.Ok(manager.GetKnownUsers(id)));
+api.MapGet("/accounts/{id:guid}/forwarded-sender-filters", (Guid id, AccountRuntimeManager manager) =>
+    Results.Ok(manager.GetForwardedSenderFilters(id)));
+api.MapPost("/accounts/{id:guid}/forwarded-sender-filters", (Guid id, ForwardedSenderFilterRule request, AccountRuntimeManager manager) =>
+{
+    manager.UpsertForwardedSenderFilter(id, request);
+    return Results.Ok(request);
+});
+api.MapDelete("/accounts/{id:guid}/forwarded-sender-filters/{ruleId:guid}", (Guid id, Guid ruleId, AccountRuntimeManager manager) =>
+{
+    manager.DeleteForwardedSenderFilter(id, ruleId);
+    return Results.NoContent();
+});
 api.MapGet("/accounts/{id:guid}/conversation-archive/rules", (Guid id, AccountRuntimeManager manager) =>
     Results.Ok(manager.GetConversationArchiveRules(id)));
 api.MapPost("/accounts/{id:guid}/conversation-archive/rules", async (

@@ -103,7 +103,8 @@ public sealed record ChatLine(
     IReadOnlyList<ChatReaction>? Reactions = null,
     bool IsDeleted = false,
     long SenderId = 0,
-    bool SenderIsBot = false)
+    bool SenderIsBot = false,
+    long ForwardedSenderId = 0)
 {
     public string DisplayText => string.IsNullOrWhiteSpace(MediaLabel) || Text == MediaLabel
         ? Text
