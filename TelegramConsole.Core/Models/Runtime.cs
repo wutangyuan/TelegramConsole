@@ -63,3 +63,17 @@ public sealed record ApplicationResourceSnapshot(
     long MediaCacheBytes,
     TimeSpan Uptime,
     DateTimeOffset CapturedAt);
+
+public sealed record MessageIndexStats(
+    long RowCount,
+    string? FirstMessageAt,
+    string? LastMessageAt,
+    long FileBytes);
+
+public sealed record MessageIndexCleanupResult(
+    long ExpiredDeleted,
+    long CapDeleted,
+    long RemainingRows)
+{
+    public long TotalDeleted => ExpiredDeleted + CapDeleted;
+}

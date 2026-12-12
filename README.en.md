@@ -31,6 +31,7 @@ See the [UI Gallery](docs/SCREENSHOTS.md) for a description of every tab. Publis
 - Reliable encrypted outbox with duplicate-send prevention and manual confirmation for unknown results.
 - Message search, reply/quote/forward/edit/delete actions, server scheduled messages, cloud drafts, and chat folders.
 - Forwarded-sender filtering: configure per-account allow/exclude lists and automatically delete matching forwarded messages before they are displayed; available in both Web and WPF.
+- Message index retention: the local search index is pruned by age and per-account row count; history loads and remote search backfills no longer rewrite unchanged FTS rows.
 - Configurable keyword, regular-expression, mention, chat, sender, and automation rules.
 - log4net runtime logs and a SQLite exception center. Only real exceptions are stored.
 - SOCKS5 proxy support (default `127.0.0.1:7890`) with TCP keep-alive for proxy connections.
@@ -48,6 +49,20 @@ See the [UI Gallery](docs/SCREENSHOTS.md) for a description of every tab. Publis
 - Filtering runs before a new message is displayed, cached, or indexed. A successful deletion suppresses the message; a failed deletion keeps the message and writes a warning to the log.
 - Web: `Tools → Forwarded filter`. WPF: `Productivity → Forwarded filter`.
 - Deleting other people's messages in a group requires admin rights for the current account. Private chats with bots usually allow deletion directly.
+
+## Message index retention
+
+The local message search index lives in `messages.db` in the data directory (`message_index` plus the `message_index_fts` full-text index). It is a **rebuildable derived index**, not the primary chat history, and contains no media, login settings, or runtime logs. To keep it from growing without bound:
+
+- Web entry: `Settings → Message index retention`. The page shows the current row count, first/last message time, and database file size, plus a "Clean up now" button.
+- Configurable: automatic cleanup (on by default), retention days (default 90, range 1–3650), max rows per account (default 50,000; 0 disables the cap), cleanup interval (default 24 hours), and rows deleted per batch (default 2,000).
+- A background job runs small batched cleanups: rows older than the retention window (by message time) are removed first, then the oldest rows above the per-account cap. FTS rows are removed by triggers, so no separate cleanup is needed.
+- Writes are split: live new messages and real edits update the index, while repeated history loads and remote-search backfills use `INSERT OR IGNORE` and no longer rewrite unchanged FTS rows. Previously, reopening a chat could rewrite 500 FTS rows each time — a major amplifier of growth.
+- FTS5 uses `detail=none` to reduce index size; keyword `MATCH` searches remain supported.
+- Cleanup only removes the local search index. **It does not delete messages on Telegram.** Messages outside the retention window can still be found through Telegram's server-side search; they are simply no longer kept in the local index.
+- For an already oversized database, stop the service, back up the volume, run a one-time batched cleanup, then `VACUUM`. A `DELETE` alone does not shrink the file.
+
+Related endpoints: `GET/PUT /api/settings/message-index`, `POST /api/settings/message-index/cleanup`.
 
 ## Key screens
 

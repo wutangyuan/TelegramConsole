@@ -12,6 +12,8 @@ public sealed class AppSettings
     public EmailSettings Email { get; set; } = new();
     public ProxySettings Proxy { get; set; } = new();
     public ExceptionAlertSettings ExceptionAlerts { get; set; } = new();
+    /// <summary>Retention policy for the local message search index.</summary>
+    public MessageIndexRetentionSettings MessageIndexRetention { get; set; } = new();
     /// <summary>Shared AI connection used by every Telegram account.</summary>
     public AiAssistantSettings AiAssistant { get; set; } = new();
     public Dictionary<long, AccountProfile> Accounts { get; set; } = [];
@@ -259,6 +261,19 @@ public enum SchedulePeriod
 {
     Daily,
     Weekly
+}
+
+public sealed class MessageIndexRetentionSettings
+{
+    public bool Enabled { get; set; } = true;
+    /// <summary>Messages older than this many days are removed from the local search index.</summary>
+    public int RetentionDays { get; set; } = 90;
+    /// <summary>Maximum indexed rows kept per Telegram account. Zero disables the cap.</summary>
+    public int MaxRowsPerAccount { get; set; } = 50000;
+    /// <summary>Background cleanup interval in hours.</summary>
+    public int CleanupIntervalHours { get; set; } = 24;
+    /// <summary>Rows removed per SQLite batch so cleanup does not block message indexing.</summary>
+    public int BatchSize { get; set; } = 2000;
 }
 
 public sealed class EmailSettings

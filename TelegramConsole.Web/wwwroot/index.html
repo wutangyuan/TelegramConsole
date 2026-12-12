@@ -294,6 +294,18 @@
               <div class="settings-actions"><button type="submit" class="primary">保存并切换语言</button></div>
             </div>
           </form>
+          <form id="messageIndexSettingsForm" class="panel settings-card">
+            <div class="panel-head"><div><h2>消息索引保留</h2><p>限制本地消息搜索索引的保存时间和条数，防止数据目录无限增长。</p></div></div>
+            <div class="settings-form">
+              <label class="check"><input id="indexEnabled" type="checkbox" checked> 启用自动清理</label>
+              <label>保留天数<input id="indexRetentionDays" type="number" min="1" max="3650" value="90"></label>
+              <label>每账户最多条数<input id="indexMaxRows" type="number" min="0" max="10000000" value="50000"><span class="muted-inline">0 表示不按条数限制。</span></label>
+              <label>清理间隔（小时）<input id="indexIntervalHours" type="number" min="1" max="168" value="24"></label>
+              <label>每批删除条数<input id="indexBatchSize" type="number" min="100" max="10000" value="2000"></label>
+              <div id="messageIndexStats" class="setting-status">尚未加载索引统计</div>
+              <div class="settings-actions"><button type="submit" class="primary">保存保留策略</button><button id="cleanupIndexButton" type="button" class="secondary">立即清理</button></div>
+            </div>
+          </form>
           <form id="emailSettingsForm" class="panel settings-card">
             <div class="panel-head"><div><h2>邮件 SMTP</h2><p>异常通知、定时任务确认和自动化邮件共用此发送账户。</p></div></div>
             <div class="settings-form">

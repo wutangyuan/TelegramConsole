@@ -62,12 +62,12 @@ public sealed class TelegramService : ITelegramService
     public event Action? OutboxChanged;
     public event Action<string>? AutomationActivity;
 
-    public TelegramService(ISettingsStore store, IAppLogger logger)
+    public TelegramService(ISettingsStore store, IAppLogger logger, MessageIndexStore? messageIndexStore = null)
     {
         _store = store;
         _logger = logger;
         _outbox = new OutgoingMessageStore(store);
-        _messageIndex = new MessageIndexStore(store);
+        _messageIndex = messageIndexStore ?? new MessageIndexStore(store);
         if (Interlocked.Exchange(ref _wTelegramLoggingConfigured, 1) == 0)
             WTelegram.Helpers.Log = (level, message) =>
         {
@@ -439,7 +439,7 @@ public sealed class TelegramService : ITelegramService
                     ? messages.GetValueOrDefault(replyId) ?? fetchedReplies.GetValueOrDefault(replyId)
                     : null))
             .ToList();
-        await IndexMessagesAsync(lines);
+        await IndexMessagesAsync(lines, updateExisting: false);
         return lines;
     }
 
@@ -600,7 +600,7 @@ public sealed class TelegramService : ITelegramService
             .Select(ToSearchResult)
             .Where(x => dialog is null || x.ChatId == dialog.Id)
             .ToList();
-        await _messageIndex.IndexAsync(CurrentUserId, mapped);
+        await _messageIndex.IndexAsync(CurrentUserId, mapped, updateExisting: false);
         return mapped.Concat(local)
             .GroupBy(x => (x.ChatId, x.MessageId))
             .Select(x => x.First())
@@ -1317,13 +1317,13 @@ public sealed class TelegramService : ITelegramService
         }
     }
 
-    private async Task IndexMessagesAsync(IEnumerable<ChatLine> lines)
+    private async Task IndexMessagesAsync(IEnumerable<ChatLine> lines, bool updateExisting = true)
     {
         if (CurrentUserId == 0) return;
         var items = lines.Where(x => x.MessageId != 0).Select(x => new MessageSearchResult(
             x.ChatId, x.ChatKind, x.Chat, x.MessageId, x.Time, x.Sender, x.DisplayText,
             x.IsOutgoing, x.TopicId, "本地索引"));
-        await _messageIndex.IndexAsync(CurrentUserId, items);
+        await _messageIndex.IndexAsync(CurrentUserId, items, updateExisting);
     }
 
     private MessageSearchResult ToSearchResult(TLMessage message)

@@ -21,8 +21,10 @@ var dataDirectory = builder.Configuration["TELEGRAMCONSOLE_DATA_DIR"] ??
 builder.Services.AddSingleton<ISettingsStore>(_ => new PortableSettingsStore(dataDirectory));
 builder.Services.AddSingleton<IManagedAccountCatalog>(_ => new EncryptedManagedAccountCatalog(dataDirectory));
 builder.Services.AddSingleton<IApplicationResourceMonitor>(_ => new ApplicationResourceMonitor(dataDirectory));
+builder.Services.AddSingleton<MessageIndexStore>();
 builder.Services.AddSingleton<AccountRuntimeManager>();
 builder.Services.AddHostedService<AccountRuntimeHostedService>();
+builder.Services.AddHostedService<MessageIndexMaintenanceService>();
 builder.Services.AddHealthChecks();
 builder.Services.AddAuthentication(CookieAuthenticationDefaults.AuthenticationScheme)
     .AddCookie(options =>
@@ -132,6 +134,49 @@ api.MapPut("/settings/language", (LanguageSettingsInput request, ISettingsStore 
     settings.Language = language;
     store.SaveGlobalSettings(settings);
     return Results.NoContent();
+});
+api.MapGet("/settings/message-index", async (ISettingsStore store, MessageIndexStore index, CancellationToken ct) =>
+{
+    var settings = store.Load().MessageIndexRetention;
+    var stats = await index.GetStatsAsync(ct);
+    return Results.Ok(new
+    {
+        settings.Enabled,
+        settings.RetentionDays,
+        settings.MaxRowsPerAccount,
+        settings.CleanupIntervalHours,
+        settings.BatchSize,
+        stats.RowCount,
+        stats.FirstMessageAt,
+        stats.LastMessageAt,
+        stats.FileBytes
+    });
+});
+api.MapPut("/settings/message-index", (MessageIndexRetentionInput request, ISettingsStore store) =>
+{
+    if (request.RetentionDays is < 1 or > 3650) throw new ArgumentException("保留天数必须是 1 到 3650");
+    if (request.MaxRowsPerAccount is < 0 or > 10_000_000) throw new ArgumentException("每账户条数上限必须是 0 到 10000000");
+    if (request.CleanupIntervalHours is < 1 or > 168) throw new ArgumentException("清理间隔必须是 1 到 168 小时");
+    if (request.BatchSize is < 100 or > 10000) throw new ArgumentException("批量大小必须是 100 到 10000");
+
+    var settings = store.Load();
+    settings.MessageIndexRetention = new MessageIndexRetentionSettings
+    {
+        Enabled = request.Enabled,
+        RetentionDays = request.RetentionDays,
+        MaxRowsPerAccount = request.MaxRowsPerAccount,
+        CleanupIntervalHours = request.CleanupIntervalHours,
+        BatchSize = request.BatchSize
+    };
+    store.SaveGlobalSettings(settings);
+    return Results.NoContent();
+});
+api.MapPost("/settings/message-index/cleanup", async (ISettingsStore store, MessageIndexStore index, CancellationToken ct) =>
+{
+    var settings = store.Load().MessageIndexRetention;
+    var result = await index.CleanupAsync(
+        settings.RetentionDays, settings.MaxRowsPerAccount, settings.BatchSize, ct);
+    return Results.Ok(result);
 });
 api.MapGet("/settings/email", (AccountRuntimeManager manager) =>
 {
@@ -633,6 +678,12 @@ static async Task WriteProblem(HttpContext context, int status, string detail)
 internal sealed record LoginInput(string Value);
 internal sealed record AdminLoginInput(string Username, string Password, bool RememberMe);
 internal sealed record LanguageSettingsInput(string? Language);
+internal sealed record MessageIndexRetentionInput(
+    bool Enabled,
+    int RetentionDays,
+    int MaxRowsPerAccount,
+    int CleanupIntervalHours,
+    int BatchSize);
 internal sealed record RecordIdsInput(IReadOnlyList<long> Ids);
 internal sealed record EmailSettingsInput(
     string SmtpHost, int SmtpPort, bool EnableSsl, string UserName,

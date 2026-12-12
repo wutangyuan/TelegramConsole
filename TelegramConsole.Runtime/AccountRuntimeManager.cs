@@ -10,17 +10,23 @@ public sealed class AccountRuntimeManager : IAsyncDisposable
 {
     private readonly IManagedAccountCatalog _catalog;
     private readonly ISettingsStore _settingsStore;
+    private readonly MessageIndexStore? _messageIndexStore;
     private readonly string _dataDirectory;
     private readonly ConcurrentDictionary<Guid, AccountRuntime> _runtimes = new();
     private bool _disposed;
 
-    public AccountRuntimeManager(IManagedAccountCatalog catalog, ISettingsStore settingsStore)
+    public AccountRuntimeManager(
+        IManagedAccountCatalog catalog,
+        ISettingsStore settingsStore,
+        MessageIndexStore? messageIndexStore = null)
     {
         _catalog = catalog;
         _settingsStore = settingsStore;
+        _messageIndexStore = messageIndexStore;
         _dataDirectory = settingsStore.DataDirectory;
         foreach (var definition in catalog.Load())
-            _runtimes.TryAdd(definition.Id, new AccountRuntime(definition, catalog, settingsStore, _dataDirectory));
+            _runtimes.TryAdd(definition.Id,
+                new AccountRuntime(definition, catalog, settingsStore, _dataDirectory, messageIndexStore));
     }
 
     public IReadOnlyList<AccountRuntimeSnapshot> GetSnapshots() =>
@@ -79,7 +85,8 @@ public sealed class AccountRuntimeManager : IAsyncDisposable
             Proxy = request.Proxy ?? new ProxySettings()
         };
         _catalog.Save(definition);
-        var runtime = new AccountRuntime(definition, _catalog, _settingsStore, _dataDirectory);
+        var runtime = new AccountRuntime(
+            definition, _catalog, _settingsStore, _dataDirectory, _messageIndexStore);
         if (!_runtimes.TryAdd(definition.Id, runtime)) throw new InvalidOperationException("账户运行器创建失败");
         await runtime.StartAsync(cancellationToken);
         return runtime.Snapshot;
@@ -271,6 +278,7 @@ internal sealed class AccountRuntime : IAsyncDisposable
     private static readonly TimeSpan ProlongedRecoveryAlertDelay = TimeSpan.FromMinutes(30);
     private readonly IManagedAccountCatalog _catalog;
     private readonly ISettingsStore _store;
+    private readonly MessageIndexStore? _messageIndexStore;
     private readonly string _dataDirectory;
     private readonly SemaphoreSlim _lifecycle = new(1, 1);
     private readonly List<ChatLine> _messages = [];
@@ -309,11 +317,13 @@ internal sealed class AccountRuntime : IAsyncDisposable
         ManagedAccountDefinition definition,
         IManagedAccountCatalog catalog,
         ISettingsStore store,
-        string dataDirectory)
+        string dataDirectory,
+        MessageIndexStore? messageIndexStore = null)
     {
         Definition = definition;
         _catalog = catalog;
         _store = store;
+        _messageIndexStore = messageIndexStore;
         _dataDirectory = dataDirectory;
         _conversationArchiveStore = new ConversationArchiveStore(store);
     }
@@ -411,7 +421,7 @@ internal sealed class AccountRuntime : IAsyncDisposable
             _aiAssistant = new OpenAiCompatibleAssistantService(_logger);
             var settings = BuildSettings();
             _runtimeSettings = settings;
-            _telegram = new TelegramService(_store, _logger);
+            _telegram = new TelegramService(_store, _logger, _messageIndexStore);
             _telegram.MessageReceived += OnMessageReceived;
             _telegram.MessageDeleted += OnMessageDeleted;
             _telegram.ConnectionStateChanged += OnConnectionStateChanged;
