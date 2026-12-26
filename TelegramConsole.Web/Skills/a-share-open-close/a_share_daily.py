@@ -106,7 +106,15 @@ def make_opener(proxy: str | None) -> urllib.request.OpenerDirector:
     return urllib.request.build_opener()
 
 
-def request_bytes(url: str, timeout: float, proxy: str | None, referer: str) -> bytes:
+def request_bytes(
+    url: str,
+    timeout: float,
+    proxy: str | None,
+    referer: str,
+    *,
+    expect_json: bool = False,
+    source_name: str = "",
+) -> bytes:
     request = urllib.request.Request(
         url,
         headers={"Accept": "*/*", "User-Agent": "a-share-open-close/1.0", "Referer": referer},
@@ -116,7 +124,23 @@ def request_bytes(url: str, timeout: float, proxy: str | None, referer: str) -> 
     for attempt in range(HTTP_ATTEMPTS):
         try:
             with make_opener(proxy).open(request, timeout=timeout) as response:
-                return response.read()
+                raw = response.read()
+            if expect_json:
+                try:
+                    json.loads(raw.decode("utf-8-sig"))
+                except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+                    # Upstream may return a rate-limit/maintenance HTML page with HTTP 200.
+                    # Treat it as a transient failure and retry instead of failing the whole report.
+                    snippet = repr(raw[:120])
+                    last_error = ReportError(
+                        "invalid_source_response",
+                        f"{source_name}返回了无效 JSON（前 {min(len(raw), 120)} 字节：{snippet}）",
+                    )
+                    if attempt == HTTP_ATTEMPTS - 1:
+                        raise last_error from exc
+                    time.sleep(1.5 * (attempt + 1))
+                    continue
+            return raw
         except urllib.error.HTTPError as exc:
             last_error = exc
             retryable = exc.code in (408, 425, 429, 456) or 500 <= exc.code <= 599
@@ -183,7 +207,7 @@ def parse_tencent_indices(timeout: float, proxy: str | None) -> list[dict[str, A
 
 def parse_json_bytes(raw: bytes, source_name: str) -> Any:
     try:
-        return json.loads(raw.decode("utf-8"))
+        return json.loads(raw.decode("utf-8-sig"))
     except (UnicodeDecodeError, json.JSONDecodeError) as exc:
         raise ReportError("invalid_source_response", f"{source_name}返回了无效 JSON") from exc
 
@@ -343,7 +367,9 @@ def fetch_sector_moves(timeout: float, proxy: str | None, top: int) -> dict[str,
             "ut": "bd1d9ddb04089700cf9c27f6f7426281",
         }
         url = f"{EASTMONEY_SECTOR_URL}?{urllib.parse.urlencode(params)}"
-        payload = parse_json_bytes(request_bytes(url, timeout, proxy, "https://quote.eastmoney.com/center/"), "东方财富板块行情")
+        payload = parse_json_bytes(request_bytes(
+            url, timeout, proxy, "https://quote.eastmoney.com/center/",
+            expect_json=True, source_name="东方财富板块行情"), "东方财富板块行情")
         rows = payload.get("data", {}).get("diff", []) if isinstance(payload, dict) else []
         sectors = []
         for row in rows:
@@ -386,7 +412,9 @@ def fetch_broker_reports(timeout: float, proxy: str | None, end_date: dt.date) -
         "qType": 0,
     }
     url = f"{EASTMONEY_REPORT_URL}?{urllib.parse.urlencode(params)}"
-    payload = parse_json_bytes(request_bytes(url, timeout, proxy, "https://data.eastmoney.com/report/"), "东方财富券商研报")
+    payload = parse_json_bytes(request_bytes(
+        url, timeout, proxy, "https://data.eastmoney.com/report/",
+        expect_json=True, source_name="东方财富券商研报"), "东方财富券商研报")
     rows = payload.get("data", []) if isinstance(payload, dict) else []
     reports: list[dict[str, Any]] = []
     for row in rows:
@@ -585,7 +613,9 @@ def fetch_sina_page(page: int, timeout: float, proxy: str | None) -> list[dict[s
             "_s_r_a": "page",
         },
     )
-    payload = parse_json_bytes(request_bytes(url, timeout, proxy, "https://finance.sina.com.cn/"), "新浪股票列表")
+    payload = parse_json_bytes(request_bytes(
+        url, timeout, proxy, "https://finance.sina.com.cn/",
+        expect_json=True, source_name="新浪股票列表"), "新浪股票列表")
     if not isinstance(payload, list):
         raise ReportError("invalid_source_response", f"新浪股票列表第 {page} 页格式无效")
     return [row for row in payload if isinstance(row, dict) and not str(row.get("symbol", "")).startswith("bj")]
@@ -594,7 +624,9 @@ def fetch_sina_page(page: int, timeout: float, proxy: str | None) -> list[dict[s
 def fetch_sina_stocks(timeout: float, proxy: str | None) -> list[dict[str, Any]]:
     count_url = sina_url(SINA_COUNT_PATH, {"node": "hs_a"})
     count_payload = parse_json_bytes(
-        request_bytes(count_url, timeout, proxy, "https://finance.sina.com.cn/"),
+        request_bytes(
+            count_url, timeout, proxy, "https://finance.sina.com.cn/",
+            expect_json=True, source_name="新浪股票数量"),
         "新浪股票数量",
     )
     try:

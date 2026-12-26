@@ -275,8 +275,9 @@ public sealed class MessageIndexStore
             var hasIndexedAt = Convert.ToInt64(await command.ExecuteScalarAsync()) > 0;
             if (!hasIndexedAt)
             {
+                // SQLite rejects non-constant defaults (e.g. CURRENT_TIMESTAMP) in ADD COLUMN.
                 command.CommandText =
-                    "ALTER TABLE message_index ADD COLUMN indexed_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP;";
+                    "ALTER TABLE message_index ADD COLUMN indexed_at TEXT NOT NULL DEFAULT '';";
                 await command.ExecuteNonQueryAsync();
             }
 
